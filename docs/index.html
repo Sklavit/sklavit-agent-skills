@@ -1,0 +1,160 @@
+<!doctype html><html><head><meta charset=utf8><meta name=viewport content="width=device-width,initial-scale=1,viewport-fit=cover"><style>:root{color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}html{scroll-padding-top:env(safe-area-inset-top,0px)}body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif;background:#fff;color:#000}img{max-width:100%}[hidden]:not([hidden=until-found i]){display:none!important}</style></head><body>
+<title>Claude Code Toolkit</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,800&family=IBM+Plex+Sans:wght@400;500&family=IBM+Plex+Mono:wght@500&display=swap">
+<style>
+/* Layout: a poster wall — one headline, then one band of ad tiles per development stage; each tile ends with its install action */
+:root {
+  --bg: #f3f5f9; --surface: #ffffff; --fg: #142033; --muted: #56627a;
+  --line: #d9dfea; --blue: #1f5fd6; --green: #138a5a; --ink: #0d1626; --chip: #e8eefb; --amber: #9a5800; --amber-bg: #fbeed9;
+  --display: "Bricolage Grotesque", "Helvetica Neue", Arial, sans-serif;
+  --body: "IBM Plex Sans", "Helvetica Neue", Arial, sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #0e1522; --surface: #162033; --fg: #e6ecf6; --muted: #9aa8c0;
+  --line: #26334a; --blue: #6ea0ff; --green: #4fd19a; --ink: #e6ecf6; --chip: #1e2b44; --amber: #f0b056; --amber-bg: #3a2a12; color-scheme: dark } }
+:root[data-theme="dark"] {
+  --bg: #0e1522; --surface: #162033; --fg: #e6ecf6; --muted: #9aa8c0;
+  --line: #26334a; --blue: #6ea0ff; --green: #4fd19a; --ink: #e6ecf6; --chip: #1e2b44; --amber: #f0b056; --amber-bg: #3a2a12; color-scheme: dark }
+body { background: var(--bg); color: var(--fg); font: 16px/1.55 var(--body); }
+.wrap { max-width: 1080px; margin: 0 auto; padding-block: 48px 64px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+.eyebrow { font: 500 12px var(--mono); letter-spacing: .12em; text-transform: uppercase; color: var(--green); }
+h1 { font: 800 clamp(36px, 7vw, 72px)/1 var(--display); color: var(--ink); margin: 12px 0 16px; text-wrap: balance; letter-spacing: -.02em; }
+h1 em { font-style: normal; color: var(--blue); }
+.lede { max-width: 62ch; color: var(--muted); font-size: 18px; margin: 0; }
+.stage { display: flex; align-items: baseline; gap: 14px; margin: 56px 0 6px; flex-wrap: wrap; }
+.stage .num { font: 500 14px var(--mono); color: var(--green); letter-spacing: .08em; }
+h2 { font: 800 28px var(--display); margin: 0; color: var(--ink); }
+.sub { color: var(--muted); margin: 0 0 20px; }
+.grid { display: grid; gap: 16px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); }
+.ad { background: var(--surface); border: 1px solid var(--line); border-top: 4px solid var(--blue); border-radius: 10px; padding: 22px; display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.anytime .ad { border-top-color: var(--green); }
+.cmd { font: 500 20px var(--mono); color: var(--blue); overflow-wrap: anywhere; }
+.tag { font: 800 22px/1.15 var(--display); color: var(--ink); margin: 0; text-wrap: balance; }
+.ad p { margin: 0; color: var(--muted); }
+.when { margin-top: auto; padding-top: 10px; border-top: 1px dashed var(--line); font-size: 14px; }
+.when b { color: var(--green); font-weight: 500; }
+.get { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 13px; color: var(--muted); }
+.chip { font: 500 12px var(--mono); background: var(--chip); color: var(--blue); padding: 3px 8px; border-radius: 4px; }
+.get a { color: var(--blue); }
+.chip.exp { background: var(--amber-bg); color: var(--amber); }
+.anytime .ad.experimental { border-top-color: var(--amber); }
+button.copy { font: 500 13px var(--body); background: var(--blue); color: var(--surface); border: 0; border-radius: 6px; padding: 7px 12px; cursor: pointer; }
+button.copy:hover { filter: brightness(1.1); }
+button.copy:focus-visible, .get a:focus-visible { outline: 2px solid var(--green); outline-offset: 2px; }
+button.copy.done { background: var(--green); }
+.fallback { width: 100%; font: 12px var(--mono); min-height: 90px; background: var(--bg); color: var(--fg); border: 1px solid var(--line); border-radius: 6px; }
+.howto { margin-top: 32px; padding: 18px 20px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); display: grid; gap: 6px; font-size: 15px; }
+.howto b { color: var(--ink); }
+footer { margin-top: 56px; color: var(--muted); font-size: 14px; }
+code { font-family: var(--mono); font-size: .9em; }
+</style>
+
+<div class="wrap">
+  <div class="eyebrow">Claude Code</div>
+  <h1>Type a slash. <em>Ship the fix.</em></h1>
+
+  <div class="howto">
+    <div><b>How to get each card:</b> <span class="chip">Built in</span> nothing to do. <span class="chip">Plugin</span> copy the command, paste into Claude Code.</div>
+  </div>
+
+  <section>
+    <div class="stage"><span class="num">STAGE 1</span><h2>Build test-first</h2></div>
+    <p class="sub">Write the failing test, then the code. Bug fixes start with a test that reproduces the bug.</p>
+    <div class="grid">
+      <article class="ad"><div class="cmd">/mattpocock-skills:tdd</div><h3 class="tag">Red. Green. Refactor.</h3>
+        <p>Generic test-first loop. One failing test, the smallest fix, then clean up.</p>
+        <div class="when"><b>Use when</b> you build a feature or fix a bug.</div>
+        <div class="get"><span class="chip">Plugin</span><button class="copy" data-copy="/plugin install mattpocock-skills@claude-plugins-official">Copy install command</button></div></article>
+    </div>
+  </section>
+
+  <section>
+    <div class="stage"><span class="num">STAGE 2</span><h2>Review before the PR</h2></div>
+    <p class="sub">Tests pass. Now make the diff smaller, correct and safe.</p>
+    <div class="grid">
+      <article class="ad"><div class="cmd">/simplify</div><h3 class="tag">Less code. Same behaviour.</h3>
+        <p>Finds reuse, dead branches and over-built logic in your changes. Pick the fixes you want.</p>
+        <div class="when"><b>Use when</b> the tests pass and the diff feels heavy.</div>
+        <div class="get"><span class="chip">Built in</span><a href="https://docs.claude.com/en/docs/claude-code/slash-commands">Docs</a></div></article>
+      <article class="ad"><div class="cmd">/code-review</div><h3 class="tag">Catch the bug before the reviewer does.</h3>
+        <p>Reviews your diff or a PR for correctness bugs. Set the effort level from low to xhigh.</p>
+        <div class="when"><b>Use when</b> the branch is ready for a PR.</div>
+        <div class="get"><span class="chip">Built in</span><a href="https://docs.claude.com/en/docs/claude-code/slash-commands">Docs</a></div></article>
+      <article class="ad"><div class="cmd">/security-review</div><h3 class="tag">Lock it before you push.</h3>
+        <p>Checks the branch for injection, auth gaps and data leaks.</p>
+        <div class="when"><b>Use when</b> you touch routes, SQL or file handling.</div>
+        <div class="get"><span class="chip">Built in</span><a href="https://docs.claude.com/en/docs/claude-code/slash-commands">Docs</a></div></article>
+    </div>
+  </section>
+
+  <section class="anytime">
+    <div class="stage"><span class="num">ANY STAGE</span><h2>Manage the session</h2></div>
+    <p class="sub">Keep context clean, run side tasks and carry results out of the terminal.</p>
+    <div class="grid">
+      <article class="ad"><div class="cmd">/clear</div><h3 class="tag">Fresh mind, every task.</h3>
+        <p>Wipes the conversation context. Old tasks stop leaking into new answers, and replies stay fast and cheap.</p>
+        <div class="when"><b>Use when</b> you switch to a new ticket or question.</div>
+        <div class="get"><span class="chip">Built in</span><a href="https://docs.claude.com/en/docs/claude-code/slash-commands">Docs</a></div></article>
+      <article class="ad"><div class="cmd">/btw</div><h3 class="tag">Quick question. No detour.</h3>
+        <p>Asks a side question while Claude keeps working. The answer stays out of the main conversation.</p>
+        <div class="when"><b>Use when</b> you want to check something mid-task without derailing it.</div>
+        <div class="get"><span class="chip">Built in</span><a href="https://docs.claude.com/en/docs/claude-code/slash-commands">Docs</a></div></article>
+      <article class="ad"><div class="cmd">/branch</div><h3 class="tag">Try the other road. Keep this one.</h3>
+        <p>Branches the conversation at this point. Explore a different approach; the original session stays as it was.</p>
+        <div class="when"><b>Use when</b> you want to test an idea without losing your current state.</div>
+        <div class="get"><span class="chip">Built in</span><a href="https://docs.claude.com/en/docs/claude-code/slash-commands">Docs</a></div></article>
+      <article class="ad"><div class="cmd">/mattpocock-skills:handoff</div><h3 class="tag">Pass the baton cleanly.</h3>
+        <p>Writes a handoff note so a new session picks up where this one stopped.</p>
+        <div class="when"><b>Use when</b> context fills up or you pause for the day.</div>
+        <div class="get"><span class="chip">Plugin</span><button class="copy" data-copy="/plugin install mattpocock-skills@claude-plugins-official">Copy install command</button></div></article>
+      <article class="ad"><div class="cmd">/copy</div><h3 class="tag">Grab the answer, skip the scrollback.</h3>
+        <p>Copies Claude's last reply to your clipboard as clean Markdown. Paste it into Jira, Slack or a PR.</p>
+        <div class="when"><b>Use when</b> a reply goes somewhere else.</div>
+        <div class="get"><span class="chip">Built in</span><a href="https://docs.claude.com/en/docs/claude-code/slash-commands">Docs</a></div></article>
+      <article class="ad"><div class="cmd">You should know</div><h3 class="tag">A second pair of eyes, always on.</h3>
+        <p>Built-in mod: a side agent watches the session and flags things you or Claude might miss. Needs telemetry on.</p>
+        <div class="when"><b>Use when</b> always. Turn it on once and it runs in every session.</div>
+        <div class="get"><span class="chip">Built-in plugin</span><button class="copy" data-copy="/plugin enable cc-plugin-you-should-know@builtin">Copy enable command</button></div></article>
+    </div>
+  </section>
+
+  <footer>Tip: <code>/model</code> and <code>/effort</code> set how hard Claude thinks. Raise them for hard bugs, lower them for quick questions.</footer>
+</div>
+
+<script>
+function showFallback(btn, text) {
+  var box = btn.parentNode.querySelector('textarea');
+  if (!box) {
+    box = document.createElement('textarea');
+    box.className = 'fallback';
+    box.readOnly = true;
+    box.setAttribute('aria-label', 'Install command');
+    btn.parentNode.appendChild(box);
+  }
+  box.value = text;
+  box.focus();
+  box.select();
+  btn.textContent = 'Select all, then copy';
+}
+document.querySelectorAll('button.copy').forEach(function (btn) {
+  var label = btn.textContent;
+  btn.addEventListener('click', function () {
+    var text = btn.dataset.copy;
+    var done = function () {
+      btn.textContent = 'Copied';
+      btn.classList.add('done');
+      setTimeout(function () { btn.textContent = label; btn.classList.remove('done'); }, 1800);
+    };
+    try {
+      navigator.clipboard.writeText(text).then(done, function () { showFallback(btn, text); });
+    } catch (e) {
+      showFallback(btn, text);
+    }
+  });
+});
+</script>
+
+</body></html>
