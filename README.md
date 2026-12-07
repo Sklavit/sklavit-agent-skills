@@ -16,7 +16,7 @@ Agent skills and Claude Code mods for Claude (or any agent that reads `SKILL.md`
 From a shell:
 
 ```
-claude plugin install chat-panel --marketplace sklavit/sklavit-agent-skills
+claude plugin install investigate --marketplace sklavit/sklavit-agent-skills
 ```
 
 Plugins enabled on claude.ai also load in Claude Code when you sign in with the same account.
@@ -38,20 +38,7 @@ Plugins enabled on claude.ai also load in Claude Code when you sign in with the 
 
 | Plugin | What it does |
 |---|---|
-| `chat-panel` | Side pane for one session: heads-up, summary, draft commit message, progress and findings, tests, notes, recaps. |
 | `sklavit-idle-handoff` | Runs `/mattpocock-skills:handoff` after an idle stretch, while the prompt cache is still warm. |
-
-#### chat-panel: Python tools
-
-The hooks module runs its Python tools from `~/.claude/tools/chat-panel/`. Link that folder to the copy in this
-repository once, after the clone:
-
-```
-mkdir -p ~/.claude/tools
-ln -s "$PWD/plugins/chat-panel/tools" ~/.claude/tools/chat-panel
-```
-
-The tools need `python3` on the `PATH`. They keep their state in `~/.claude/tools/chat-panel/state/`.
 
 ## Upstream skills I use
 
@@ -81,14 +68,14 @@ Adding a skill: create `plugins/<name>/` with the files above, add an entry to `
 Load a plugin from its folder, without an install:
 
 ```
-claude --plugin-dir plugins/chat-panel
+claude --plugin-dir plugins/investigate
 ```
 
 Check and test it:
 
 ```
-claude plugin validate plugins/chat-panel
-claude plugin test plugins/chat-panel
+claude plugin validate plugins/investigate
+claude plugin test plugins/investigate
 ```
 
 ## Licence
