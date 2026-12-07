@@ -5,7 +5,7 @@
     "url": "https://github.com/Sklavit"
   },
   "metadata": {
-    "description": "Sergii's agent skills and Claude Code mods: read-only investigation, special-case audits, review reports, tech writing, a session side pane, idle handoff. Plus pointers to upstream skill packs he uses.",
+    "description": "Sergii's agent skills and Claude Code mods: read-only investigation, special-case audits, review reports, tech writing, idle handoff. Plus pointers to upstream skill packs he uses.",
     "version": "0.1.0"
   },
   "plugins": [
@@ -54,17 +54,6 @@
         "medium",
         "writing",
         "content"
-      ]
-    },
-    {
-      "name": "chat-panel",
-      "source": "./plugins/chat-panel",
-      "description": "Side pane for a Claude Code session: heads-up, summary, draft commit message, progress, findings, tests, notes and recaps",
-      "category": "engineering",
-      "keywords": [
-        "mod",
-        "side-pane",
-        "session"
       ]
     },
     {
