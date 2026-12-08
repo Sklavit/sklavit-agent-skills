@@ -68,6 +68,22 @@
       ]
     },
     {
+      "name": "reflect-mod",
+      "source": {
+        "source": "git-subdir",
+        "url": "bayramannakov/claude-reflect",
+        "path": "mod"
+      },
+      "description": "Upstream (Bayram Annakov, MIT), early access, Claude Code only: when you correct Claude, offers the fix as a one-line rule to save to CLAUDE.md.",
+      "category": "third-party",
+      "keywords": [
+        "claude-md",
+        "corrections",
+        "mod",
+        "upstream"
+      ]
+    },
+    {
       "name": "obsidian",
       "source": {
         "source": "github",
