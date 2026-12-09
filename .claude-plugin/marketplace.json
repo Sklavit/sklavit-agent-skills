@@ -68,6 +68,17 @@
       ]
     },
     {
+      "name": "notes",
+      "source": "./plugins/notes",
+      "description": "Side pane: notes for the working directory, saved with /note or by Claude; shows only while notes exist",
+      "category": "productivity",
+      "keywords": [
+        "mod",
+        "notes",
+        "pane"
+      ]
+    },
+    {
       "name": "obsidian",
       "source": {
         "source": "github",
