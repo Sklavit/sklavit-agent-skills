@@ -1,0 +1,11 @@
+{
+  "$schema": "https://anthropic.com/claude-code/plugin.schema.json",
+  "name": "skill-suggest",
+  "version": "0.1.0",
+  "description": "At Enter, Haiku ranks up to 3 skills that fit the prompt and are not loaded yet; a band shows them with percentages calibrated on your own choices, and a likely pick refills the prompt as /skill <prompt>.",
+  "author": {
+    "name": "Sergii Nechuiviter"
+  },
+  "license": "MIT",
+  "types": "./types/index.d.ts"
+}
