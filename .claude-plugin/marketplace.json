@@ -68,6 +68,17 @@
       ]
     },
     {
+      "name": "memory-pane",
+      "source": "./plugins/memory-pane",
+      "description": "Side pane: the memories loaded into the chat, the used ones highlighted, an all/used filter",
+      "category": "engineering",
+      "keywords": [
+        "mod",
+        "memory",
+        "pane"
+      ]
+    },
+    {
       "name": "obsidian",
       "source": {
         "source": "github",

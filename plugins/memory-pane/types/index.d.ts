@@ -1,0 +1,20 @@
+/** A file the context carries (CLAUDE.md, AGENTS.md, MEMORY.md, ...). */
+export type LoadedFile = { path: string; type: string; tokens: number }
+/** One entry of the auto-memory index. */
+export type MemoryEntry = { file: string; title: string; hook: string; section: string }
+/** Why a memory counts as used: file name -> reasons. */
+export type UsedMap = Record<string, string[]>
+
+declare module 'claude-code' {
+  interface PluginState {
+    'memory-pane': {
+      loaded: Shaped<LoadedFile[]>
+      memDir: Shaped<string>
+      entries: Shaped<MemoryEntry[]>
+      used: Shaped<UsedMap>
+      recalled: Shaped<UsedMap>
+      expanded: Shaped<string[]>
+      showAll: Shaped<boolean>
+    }
+  }
+}
