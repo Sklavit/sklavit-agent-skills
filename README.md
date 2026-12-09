@@ -39,6 +39,7 @@ Plugins enabled on claude.ai also load in Claude Code when you sign in with the 
 | Plugin | What it does |
 |---|---|
 | `sklavit-idle-handoff` | Runs `/mattpocock-skills:handoff` after an idle stretch, while the prompt cache is still warm. |
+| `skill-suggest` | At Enter, ranks the top 3 skills for your prompt with percentages calibrated on your own choices; a likely pick refills the prompt as `/skill <prompt>`. |
 
 ## Upstream skills I use
 

@@ -68,6 +68,18 @@
       ]
     },
     {
+      "name": "skill-suggest",
+      "source": "./plugins/skill-suggest",
+      "description": "At Enter, Haiku ranks up to 3 skills that fit the prompt; a band shows them with percentages calibrated on your own choices, and a likely pick refills the prompt as /skill <prompt>",
+      "category": "engineering",
+      "keywords": [
+        "mod",
+        "skills",
+        "routing",
+        "hooks"
+      ]
+    },
+    {
       "name": "obsidian",
       "source": {
         "source": "github",
