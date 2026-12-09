@@ -39,6 +39,7 @@ Plugins enabled on claude.ai also load in Claude Code when you sign in with the 
 | Plugin | What it does |
 |---|---|
 | `sklavit-idle-handoff` | Runs `/mattpocock-skills:handoff` after an idle stretch, while the prompt cache is still warm. |
+| `memory-pane` | Side pane: the memories loaded into the chat, the used ones highlighted, an all/used filter. |
 
 ## Upstream skills I use
 
