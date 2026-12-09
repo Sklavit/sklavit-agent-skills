@@ -40,6 +40,7 @@ Plugins enabled on claude.ai also load in Claude Code when you sign in with the 
 |---|---|
 | `memory-pane` | Side pane: the memories loaded into the chat, the used ones highlighted, an all/used filter. |
 | `sklavit-idle-handoff` | After idle stretches, keeps the cache warm, then runs `/mattpocock-skills:handoff`. |
+| `notes` | Side pane: notes for the working directory, saved with `/note` or by Claude; shows only while notes exist. |
 
 ## Upstream skills I use
 

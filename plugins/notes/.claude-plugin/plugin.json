@@ -1,0 +1,12 @@
+{
+  "$schema": "https://anthropic.com/claude-code/plugin.schema.json",
+  "name": "notes",
+  "version": "0.1.0",
+  "description": "Notes pane per working directory: /note saves text or the last answer, Claude saves with save_note; the pane shows only while notes exist.",
+  "author": {
+    "name": "Sergii Nechuiviter",
+    "email": "snechuiviter@gmail.com"
+  },
+  "license": "MIT",
+  "types": "./types/index.d.ts"
+}
