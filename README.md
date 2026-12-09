@@ -39,6 +39,7 @@ Plugins enabled on claude.ai also load in Claude Code when you sign in with the 
 | Plugin | What it does |
 |---|---|
 | `sklavit-idle-handoff` | Runs `/mattpocock-skills:handoff` after an idle stretch, while the prompt cache is still warm. |
+| `notes` | Side pane: notes for the working directory, saved with `/note` or by Claude; shows only while notes exist. |
 
 ## Upstream skills I use
 
