@@ -10,13 +10,14 @@ export type RecallState = { sessionId: string; map: UsedMap }
 declare module 'claude-code' {
   interface PluginState {
     'memory-pane': {
-      loaded: Shaped<LoadedFile[]>
+      loaded: Shaped<LoadedFile[] | null>
       memDir: Shaped<string>
       entries: Shaped<MemoryEntry[]>
       used: Shaped<UsedMap>
       recalled: Shaped<RecallState>
       expanded: Shaped<string[]>
       showAll: Shaped<boolean>
+      autoOpened: Shaped<boolean>
     }
   }
 }

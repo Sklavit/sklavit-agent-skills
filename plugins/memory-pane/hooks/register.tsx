@@ -5,7 +5,8 @@ import type { LoadedFile, MemoryEntry, RecallState, UsedMap } from '../types'
 
 const PANE = 'memory-pane'
 const TITLE = 'Memories'
-const loaded = atom({ plugin: 'memory-pane', key: 'loaded' } as const, [] as LoadedFile[], { shape: 'l1' })
+// null until the first refresh has read the context.
+const loaded = atom({ plugin: 'memory-pane', key: 'loaded' } as const, null as LoadedFile[] | null, { shape: 'l2' })
 const memDir = atom({ plugin: 'memory-pane', key: 'memDir' } as const, '', { shape: 'd1' })
 const entries = atom({ plugin: 'memory-pane', key: 'entries' } as const, [] as MemoryEntry[], { shape: 'e1' })
 const used = atom({ plugin: 'memory-pane', key: 'used' } as const, {} as UsedMap, { shape: 'u1' })
@@ -17,13 +18,24 @@ const recalled = atom({ plugin: 'memory-pane', key: 'recalled' } as const, { ses
 const expanded = atom({ plugin: 'memory-pane', key: 'expanded' } as const, [] as string[], { shape: 'x1' })
 // Filter: false shows only used memories (the default), true shows all.
 const showAll = atom({ plugin: 'memory-pane', key: 'showAll' } as const, false, { shape: 'a1' })
+// Set once the pane opened by itself, so a plugin reload does not open it again.
+const autoOpened = atom({ plugin: 'memory-pane', key: 'autoOpened' } as const, false, { shape: 'o1' })
 
 const EDIT_TOOLS = new Set(['Write', 'Edit', 'MultiEdit'])
 // An attachment naming more files than this is an index listing, not a recall.
 const MAX_RECALL_HITS = 5
 
-const dirname = (path: string) => path.slice(0, path.lastIndexOf('/'))
-const basename = (path: string) => path.slice(path.lastIndexOf('/') + 1)
+const lastSeparator = (path: string) => Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'))
+export const dirname = (path: string) => path.slice(0, lastSeparator(path))
+export const basename = (path: string) => path.slice(lastSeparator(path) + 1)
+/** `dir` and `file` joined with the separator `dir` itself uses (a backslash on Windows). */
+export const joinPath = (dir: string, file: string) =>
+  `${dir}${dir.includes('/') || !dir.includes('\\') ? '/' : '\\'}${file}`
+
+/** The auto-memory index among the context's memory files. */
+export const findIndex = (files: readonly LoadedFile[]) =>
+  files.find(f => f.type === 'AutoMem' && basename(f.path) === 'MEMORY.md') ??
+  files.find(f => basename(f.path) === 'MEMORY.md' && basename(dirname(f.path)) === 'memory')
 const cut = (text: string, width: number) =>
   text.length > width ? `${text.slice(0, Math.max(1, width - 1))}…` : text
 
@@ -45,7 +57,7 @@ export const mentions = (text: string, name: string): boolean => {
 
 /** Whether `text` names the memory file, by its full path or by its bare name. */
 const namesMemory = (text: string, dir: string, file: string) =>
-  mentions(text, `${dir}/${file}`) || mentions(text, file)
+  mentions(text, joinPath(dir, file)) || mentions(text, file)
 
 /**
  * The memory files the transcript's assistant messages used, and how.
@@ -61,7 +73,7 @@ export const usedFromMessages = (messages: readonly SessionMessage[], dir: strin
     for (const use of message.toolUses ?? []) {
       const args = Object.values(use.input ?? {}).filter((v): v is string => typeof v === 'string')
       for (const file of files) {
-        const path = `${dir}/${file}`
+        const path = joinPath(dir, file)
         if (!args.some(arg => mentions(arg, path))) continue
         map = addReason(map, file, EDIT_TOOLS.has(use.tool) && use.input.file_path === path ? 'edited' : 'read')
       }
@@ -116,7 +128,7 @@ const refresh = async ($: any) => {
   }))
   if (isStale()) return
   await update($, loaded, () => files)
-  const index = files.find(f => basename(f.path) === 'MEMORY.md' && f.path.includes('/memory/'))
+  const index = findIndex(files)
   if (!index) return
   const dir = dirname(index.path)
   const list = parseIndex(await $.fs.read(index.path))
@@ -137,14 +149,17 @@ export const register: Register = on => {
     await $.command.register({ name: 'memories', description: 'Show loaded memories in a pane' })
     const result = await next(e)
     void refresh($).catch(() => undefined)
-    void $.ui.open({ id: PANE, title: TITLE })
+    if (e.isInteractive && !(await read($, autoOpened))) {
+      await update($, autoOpened, () => true)
+      void $.ui.open({ id: PANE, title: TITLE }).catch(() => undefined)
+    }
     return result
   })
 
   on('command.run', { command: 'memories' }, async $ => {
-    await refresh($)
+    await refresh($).catch(() => undefined)
     await $.ui.open({ id: PANE, title: TITLE })
-    return { text: 'Memories pane opened.' }
+    return { text: 'Memories pane opened.', isTextDisplayOnly: true as const }
   })
 
   on('turn.complete', async ($, e, next) => {
@@ -172,7 +187,8 @@ export const register: Register = on => {
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
     const { Box, Text, Button } = $.ui.resolve(e)
     const width = Math.max(20, (e.props.bodyColumns ?? 60) - 2)
-    const files = await read($, loaded)
+    const loadedFiles = await read($, loaded)
+    const files = loadedFiles ?? []
     const dir = await read($, memDir)
     const list = await read($, entries)
     const usedMap = await read($, used)
@@ -258,7 +274,7 @@ export const register: Register = on => {
             <Box paddingLeft={6} flexDirection="column">
               {one.hook ? <Text dimColor>{one.hook}</Text> : null}
               {one.file && dir ? (
-                <Text maxLines={60}>{await bodyOf(`${dir}/${one.file}`)}</Text>
+                <Text maxLines={60}>{await bodyOf(joinPath(dir, one.file))}</Text>
               ) : (
                 <Text dimColor>(index line only, no file)</Text>
               )}
@@ -274,14 +290,15 @@ export const register: Register = on => {
           <Text>
             {list.length} memories · <Text color="success">{usedCount} used</Text> · {files.length} files
           </Text>
-          <Button key="refresh" plain onPress={() => refresh($)}>
+          <Button key="refresh" plain onPress={() => refresh($).catch(() => undefined)}>
             ↻
           </Button>
           <Button key="filter" plain onPress={() => update($, showAll, value => !value)}>
             {isAll ? '[all] used' : 'all [used]'}
           </Button>
         </Box>
-        {list.length === 0 && files.length === 0 && <Text dimColor>Loading… (fills after the next turn)</Text>}
+        {loadedFiles === null && <Text dimColor>Loading…</Text>}
+        {loadedFiles !== null && files.length === 0 && <Text dimColor>No memory files in this session.</Text>}
         {!isAll && list.length > 0 && usedCount === 0 && <Text dimColor>No memory used yet. Switch to all to see them.</Text>}
         {rows}
       </Box>
