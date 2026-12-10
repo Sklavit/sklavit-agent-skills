@@ -1,6 +1,6 @@
 import type { CommandRunInput, On, SessionContextBreakdown, SessionMessage, TurnCompleteInput } from 'claude-code'
 import { expect, test } from 'claude-code/testing'
-import { addRecalls, findIndex, joinPath, mentions, usedFromMessages } from '../hooks/register'
+import { addRecalls, cut, findIndex, joinPath, mentions, parseIndex, usedFromMessages } from '../hooks/register'
 
 const DIR = '/home/u/.claude/projects/p/memory'
 const FILES = ['scoping_report.md', 'testing.md']
@@ -92,13 +92,13 @@ test('Windows paths: the index is found and paths join with a backslash', () => 
 })
 
 /** Answers what the module asks of the engine; `fsFails` makes every file read reject. */
-function engine(on: On, { fsFails = false } = {}) {
+function engine(on: On, { fsFails = false, index = '', messages = [] as SessionMessage[] } = {}) {
   const seen = { opens: 0, state: new Map<string, unknown>() }
   on('command.register', () => ({ value: { command: 'memories' } }))
   on('ui.open', () => (seen.opens++, { value: { isPlaced: true } }))
   on('session.start', (_$, e) => ({ cwd: e.cwd }))
   on('session.id', () => ({ value: 's1' }))
-  on('session.messages', () => ({ value: [] }))
+  on('session.messages', () => ({ value: messages }))
   on('session.usage', () => ({
     value: {
       startedAt: 0,
@@ -116,7 +116,7 @@ function engine(on: On, { fsFails = false } = {}) {
   }))
   on('fs.read', () => {
     if (fsFails) throw new Error('ENOENT')
-    return { value: '' }
+    return { value: index }
   })
   return seen
 }
@@ -137,4 +137,37 @@ test('/memories opens the pane when MEMORY.md cannot be read, and keeps its text
   const result = await $.command.run({ command: 'memories', args: '' } as CommandRunInput)
   expect(seen.opens).toBe(1)
   expect(result).toMatchObject({ text: 'Memories pane opened.', isTextDisplayOnly: true })
+})
+
+test('a linked index line with no dash keeps only its words as the hook', () => {
+  const [entry] = parseIndex('## Tools\n- [Notes](notes.md) per-folder notes\n')
+  expect(entry).toEqual({ file: 'notes.md', title: 'Notes', hook: 'per-folder notes', section: 'Tools' })
+})
+
+test('cut never goes past its width', () => {
+  expect(cut('abcdef', 0)).toBe('')
+  expect(cut('abcdef', 1)).toBe('…')
+  expect(cut('abcdef', 4)).toBe('abc…')
+  expect(cut('abc', 4)).toBe('abc')
+})
+
+test('a file listed twice gets two rows that open apart, and counts once', async ($, on) => {
+  engine(on, {
+    index: '## A\n- [T](t.md) — one\n## B\n- [T again](t.md) — two\n',
+    messages: [call('Read', { file_path: '/m/memory/t.md' })],
+  })
+  await $.command.run({ command: 'memories', args: '' } as CommandRunInput)
+  const ui = await $.ui.mount({
+    plugin: 'memory-pane',
+    component: 'Pane',
+    requestId: 'memory-pane',
+    surface: 'terminal',
+    props: { title: 'Memories', isFocused: false, bodyColumns: 80, placement: 'dock', scroll: { offset: 0, bodyRows: 40 }, view: {} },
+  })
+  expect((await ui.find({ type: 'Text', text: /memories/ }))?.text).toContain('2 memories')
+  expect((await ui.find({ type: 'Text', text: /used$/ }))?.text).toBe('1 used')
+  await ui.press({ key: 'row:A#0' })
+  expect(await ui.find({ type: 'Button', key: 'row:A#0', text: /▾/ })).toBeTruthy()
+  expect(await ui.find({ type: 'Button', key: 'row:B#0', text: /▸/ })).toBeTruthy()
+  await ui.unmount()
 })
