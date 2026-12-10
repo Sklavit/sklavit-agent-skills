@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
-import type { Register, RenderChildren } from 'claude-code'
+import type { Register, RenderChildren, SessionMessage } from 'claude-code'
 
-import type { LoadedFile, MemoryEntry, UsedMap } from '../types'
+import type { LoadedFile, MemoryEntry, RecallState, UsedMap } from '../types'
 
 const PANE = 'memory-pane'
 const TITLE = 'Memories'
@@ -9,7 +9,10 @@ const loaded = atom({ plugin: 'memory-pane', key: 'loaded' } as const, [] as Loa
 const memDir = atom({ plugin: 'memory-pane', key: 'memDir' } as const, '', { shape: 'd1' })
 const entries = atom({ plugin: 'memory-pane', key: 'entries' } as const, [] as MemoryEntry[], { shape: 'e1' })
 const used = atom({ plugin: 'memory-pane', key: 'used' } as const, {} as UsedMap, { shape: 'u1' })
-const recalled = atom({ plugin: 'memory-pane', key: 'recalled' } as const, {} as UsedMap, { shape: 'r1' })
+// Recalls of one session: a map kept from another session (before /clear) is not shown.
+const recalled = atom({ plugin: 'memory-pane', key: 'recalled' } as const, { sessionId: '', map: {} } as RecallState, {
+  shape: 'r2',
+})
 // Open rows ("row:<key>") and folded sections ("fold:<section>").
 const expanded = atom({ plugin: 'memory-pane', key: 'expanded' } as const, [] as string[], { shape: 'x1' })
 // Filter: false shows only used memories (the default), true shows all.
@@ -26,6 +29,55 @@ const cut = (text: string, width: number) =>
 
 const addReason = (map: UsedMap, file: string, reason: string): UsedMap =>
   map[file]?.includes(reason) ? map : { ...map, [file]: [...(map[file] ?? []), reason] }
+
+/**
+ * Whether `text` names `name` as a whole token. A path or name character right before it (`docs/x.md` for
+ * `x.md`) or a name character right after it does not count; a sentence's full stop does.
+ */
+export const mentions = (text: string, name: string): boolean => {
+  for (let at = text.indexOf(name); at >= 0; at = text.indexOf(name, at + 1)) {
+    const before = text[at - 1] ?? ''
+    const after = text.slice(at + name.length, at + name.length + 2)
+    if (!/[\w.\-\/\\]/.test(before) && !/^[\w-]/.test(after) && !/^\.\w/.test(after)) return true
+  }
+  return false
+}
+
+/** Whether `text` names the memory file, by its full path or by its bare name. */
+const namesMemory = (text: string, dir: string, file: string) =>
+  mentions(text, `${dir}/${file}`) || mentions(text, file)
+
+/**
+ * The memory files the transcript's assistant messages used, and how.
+ *
+ * A tool call counts when one of its string arguments holds the file's full path: `edited` for an edit tool
+ * whose `file_path` is that file, `read` otherwise. A bare name in a tool argument does not count, so an edit
+ * of MEMORY.md does not mark the memories it lists. A reply counts as `cited` when it names the file.
+ */
+export const usedFromMessages = (messages: readonly SessionMessage[], dir: string, files: readonly string[]) => {
+  let map: UsedMap = {}
+  for (const message of messages) {
+    if (message.role !== 'assistant') continue
+    for (const use of message.toolUses ?? []) {
+      const args = Object.values(use.input ?? {}).filter((v): v is string => typeof v === 'string')
+      for (const file of files) {
+        const path = `${dir}/${file}`
+        if (!args.some(arg => mentions(arg, path))) continue
+        map = addReason(map, file, EDIT_TOOLS.has(use.tool) && use.input.file_path === path ? 'edited' : 'read')
+      }
+    }
+    for (const file of files) {
+      if (namesMemory(message.text, dir, file)) map = addReason(map, file, 'cited')
+    }
+  }
+  return map
+}
+
+/** The recalls after `hits` arrive in `sessionId`: a map from another session starts over. */
+export const addRecalls = (state: RecallState, sessionId: string, hits: readonly string[]): RecallState => {
+  const base = state.sessionId === sessionId ? state.map : {}
+  return { sessionId, map: hits.reduce((acc, file) => addReason(acc, file, 'recalled'), base) }
+}
 
 /** Parse MEMORY.md: one entry per "- " line, grouped under its "## " heading. */
 const parseIndex = (text: string): MemoryEntry[] => {
@@ -50,40 +102,33 @@ const parseIndex = (text: string): MemoryEntry[] => {
   return out
 }
 
-/** Memory files named in tool calls and assistant text of the transcript. */
-const scanTranscript = async ($: any, list: MemoryEntry[]): Promise<UsedMap> => {
-  const files = list.map(one => one.file).filter(Boolean)
-  let map: UsedMap = {}
-  const messages = await $.session.messages()
-  for (const message of messages) {
-    if (message.role !== 'assistant') continue
-    for (const use of message.toolUses ?? []) {
-      const args = JSON.stringify(use.input ?? {})
-      for (const file of files) {
-        if (args.includes(file)) map = addReason(map, file, EDIT_TOOLS.has(use.tool) ? 'edited' : 'read')
-      }
-    }
-    for (const file of files) {
-      if (message.text.includes(file)) map = addReason(map, file, 'cited')
-    }
-  }
-  return map
-}
+// Only the newest refresh writes: an older one that ends later would put back a stale state.
+let generation = 0
 
 const refresh = async ($: any) => {
+  const mine = ++generation
+  const isStale = () => mine !== generation
   const usage = await $.session.usage({ breakdown: 'summary' })
   const files: LoadedFile[] = (usage.context.breakdown?.memoryFiles ?? []).map((f: LoadedFile) => ({
     path: f.path,
     type: f.type,
     tokens: f.tokens,
   }))
+  if (isStale()) return
   await update($, loaded, () => files)
   const index = files.find(f => basename(f.path) === 'MEMORY.md' && f.path.includes('/memory/'))
   if (!index) return
-  await update($, memDir, () => dirname(index.path))
+  const dir = dirname(index.path)
   const list = parseIndex(await $.fs.read(index.path))
+  const messages: SessionMessage[] = await $.session.messages()
+  if (isStale()) return
+  const map = usedFromMessages(
+    messages,
+    dir,
+    list.map(one => one.file).filter(Boolean),
+  )
+  await update($, memDir, () => dir)
   await update($, entries, () => list)
-  const map = await scanTranscript($, list)
   await update($, used, () => map)
 }
 
@@ -104,6 +149,8 @@ export const register: Register = on => {
 
   on('turn.complete', async ($, e, next) => {
     const result = await next(e)
+    // A subagent's turn ends often and changes nothing the main transcript shows.
+    if (e.agentId !== undefined) return result
     void refresh($).catch(() => undefined)
     return result
   })
@@ -112,10 +159,12 @@ export const register: Register = on => {
   on('prompt.attachment', async ($, e, next) => {
     const result = await next(e)
     const text = result.text ?? ''
+    const dir = await read($, memDir)
     const list = await read($, entries)
-    const hits = list.map(one => one.file).filter(file => file && text.includes(file))
+    const hits = list.map(one => one.file).filter(file => file && namesMemory(text, dir, file))
     if (hits.length > 0 && hits.length <= MAX_RECALL_HITS) {
-      await update($, recalled, map => hits.reduce((acc, file) => addReason(acc, file, 'recalled'), map))
+      const sessionId = await $.session.id()
+      await update($, recalled, state => addRecalls(state, sessionId, hits))
     }
     return result
   })
@@ -127,7 +176,8 @@ export const register: Register = on => {
     const dir = await read($, memDir)
     const list = await read($, entries)
     const usedMap = await read($, used)
-    const recalledMap = await read($, recalled)
+    const recalls = await read($, recalled)
+    const recalledMap = recalls.sessionId === (await $.session.id()) ? recalls.map : {}
     const open = new Set(await read($, expanded))
     const isAll = await read($, showAll)
     const toggle = (key: string) => () =>
