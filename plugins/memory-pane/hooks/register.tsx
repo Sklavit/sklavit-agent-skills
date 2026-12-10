@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { Register, RenderChildren, SessionMessage } from 'claude-code'
 
-import type { LoadedFile, MemoryEntry, RecallState, UsedMap } from '../types'
+import type { EditState, LoadedFile, MemoryEntry, RecallState, UsedMap } from '../types'
 
 const PANE = 'memory-pane'
 const TITLE = 'Memories'
@@ -20,6 +20,8 @@ const expanded = atom({ plugin: 'memory-pane', key: 'expanded' } as const, [] as
 const showAll = atom({ plugin: 'memory-pane', key: 'showAll' } as const, false, { shape: 'a1' })
 // Set once the pane opened by itself, so a plugin reload does not open it again.
 const autoOpened = atom({ plugin: 'memory-pane', key: 'autoOpened' } as const, false, { shape: 'o1' })
+// The file open in the pane's own editor, where the terminal cannot be handed to $EDITOR.
+const editing = atom({ plugin: 'memory-pane', key: 'editing' } as const, null as EditState | null, { shape: 'ed1' })
 
 const EDIT_TOOLS = new Set(['Write', 'Edit', 'MultiEdit'])
 // An attachment naming more files than this is an index listing, not a recall.
@@ -152,6 +154,41 @@ const refresh = async ($: any) => {
   await update($, used, () => map)
 }
 
+// $VISUAL, else $EDITOR, else vi, as git picks an editor.
+export const EDITOR_ARGV = ['sh', '-c', '${VISUAL:-${EDITOR:-vi}} "$1"', 'sh']
+// What sh exits with when it cannot find the editor command.
+const COMMAND_NOT_FOUND = 127
+
+/**
+ * Opens `path` in the person's editor, handed the terminal as Ctrl+G does. Where that cannot be done (the
+ * desktop app, VS Code, Windows, remote input) the pane opens its own editor on the file instead.
+ */
+const edit = async ($: any, path: string) => {
+  let exitCode: number
+  try {
+    ;({ exitCode } = await $.process.run([...EDITOR_ARGV, path], { terminal: true }))
+  } catch {
+    const [text, stat] = await Promise.all([$.fs.read(path), $.fs.stat(path)])
+    await update($, editing, () => ({ path, text, version: stat.version }))
+    return
+  }
+  if (exitCode === COMMAND_NOT_FOUND) $.ui.toast('Editor not found: set $EDITOR or $VISUAL.')
+  await refresh($).catch(() => undefined)
+  $.ui.invalidate('ui.render')
+}
+
+/** Saves the pane editor's text, unless the file changed since the editor opened. */
+const save = async ($: any, state: EditState, text: string) => {
+  if (state.version === undefined) {
+    await $.fs.write(state.path, text)
+  } else if (!(await $.fs.write(state.path, text, { ifVersion: state.version })).isSet) {
+    $.ui.toast('Not saved: the file changed since you opened it. Press edit again.')
+    return
+  }
+  await update($, editing, () => null)
+  await refresh($).catch(() => undefined)
+}
+
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     await $.command.register({ name: 'memories', description: 'Show loaded memories in a pane' })
@@ -193,7 +230,7 @@ export const register: Register = on => {
   })
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
-    const { Box, Text, Button } = $.ui.resolve(e)
+    const { Box, Text, Button, Input } = $.ui.resolve(e)
     const width = Math.max(20, (e.props.bodyColumns ?? 60) - 2)
     const loadedFiles = await read($, loaded)
     const files = loadedFiles ?? []
@@ -204,6 +241,7 @@ export const register: Register = on => {
     const recalledMap = recalls.sessionId === (await $.session.id()) ? recalls.map : {}
     const open = new Set(await read($, expanded))
     const isAll = await read($, showAll)
+    const edited = await read($, editing)
     const toggle = (key: string) => () =>
       update($, expanded, keys => (keys.includes(key) ? keys.filter(k => k !== key) : [...keys, key]))
     const reasonsOf = (file: string) => [...(recalledMap[file] ?? []), ...(usedMap[file] ?? [])]
@@ -220,6 +258,31 @@ export const register: Register = on => {
         return '(could not read file)'
       }
     }
+
+    /** An unfolded file: its text and an edit button, or the pane's editor while that file is open in it. */
+    const fileView = async (key: string, path: string) =>
+      edited?.path === path ? (
+        <Box flexDirection="column">
+          <Input
+            key={`input:${key}`}
+            rows={12}
+            value={edited.text}
+            submitLabel="save"
+            autoFocus
+            onSubmit={text => void save($, edited, text)}
+          />
+          <Button key={`cancel:${key}`} plain onPress={() => update($, editing, () => null)}>
+            cancel
+          </Button>
+        </Box>
+      ) : (
+        <Box flexDirection="column">
+          <Text maxLines={60}>{await bodyOf(path)}</Text>
+          <Button key={`edit:${key}`} onPress={() => void edit($, path)}>
+            edit
+          </Button>
+        </Box>
+      )
 
     const fold = (key: string, label: string, isFolded: boolean) => (
       <Button key={key} plain onPress={toggle(key)}>
@@ -243,7 +306,7 @@ export const register: Register = on => {
           rows.push(
             <Box paddingLeft={4} flexDirection="column">
               <Text dimColor>{f.path}</Text>
-              <Text dimColor maxLines={40}>{await bodyOf(f.path)}</Text>
+              {await fileView(key, f.path)}
             </Box>,
           )
         }
@@ -286,7 +349,7 @@ export const register: Register = on => {
             <Box paddingLeft={6} flexDirection="column">
               {one.hook ? <Text dimColor>{one.hook}</Text> : null}
               {one.file && dir ? (
-                <Text maxLines={60}>{await bodyOf(joinPath(dir, one.file))}</Text>
+                await fileView(key, joinPath(dir, one.file))
               ) : (
                 <Text dimColor>(index line only, no file)</Text>
               )}
