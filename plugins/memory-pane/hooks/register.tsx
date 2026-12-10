@@ -36,8 +36,11 @@ export const joinPath = (dir: string, file: string) =>
 export const findIndex = (files: readonly LoadedFile[]) =>
   files.find(f => f.type === 'AutoMem' && basename(f.path) === 'MEMORY.md') ??
   files.find(f => basename(f.path) === 'MEMORY.md' && basename(dirname(f.path)) === 'memory')
-const cut = (text: string, width: number) =>
-  text.length > width ? `${text.slice(0, Math.max(1, width - 1))}…` : text
+/** `text` cut to at most `width` characters, an ellipsis marking the cut. */
+export const cut = (text: string, width: number) => {
+  if (text.length <= width) return text
+  return width <= 0 ? '' : `${text.slice(0, width - 1)}…`
+}
 
 const addReason = (map: UsedMap, file: string, reason: string): UsedMap =>
   map[file]?.includes(reason) ? map : { ...map, [file]: [...(map[file] ?? []), reason] }
@@ -92,7 +95,7 @@ export const addRecalls = (state: RecallState, sessionId: string, hits: readonly
 }
 
 /** Parse MEMORY.md: one entry per "- " line, grouped under its "## " heading. */
-const parseIndex = (text: string): MemoryEntry[] => {
+export const parseIndex = (text: string): MemoryEntry[] => {
   let section = 'Memory'
   const out: MemoryEntry[] = []
   for (const line of text.split('\n')) {
@@ -108,7 +111,12 @@ const parseIndex = (text: string): MemoryEntry[] => {
     const title =
       /\[([^\]]+)\]/.exec(body)?.[1] ?? /\*\*([^*]+)\*\*/.exec(body)?.[1] ?? body
     const dash = body.search(/\s[—–]\s/)
-    const hook = dash >= 0 ? body.slice(dash + 3).trim() : title === body ? '' : body
+    // With no dash the hook is the line less its title markup.
+    const rest = body
+      .replace(/\[[^\]]+\]\([^)]*\)|\*\*[^*]+\*\*/, '')
+      .replace(/^[\s:;,.\-]+/, '')
+      .trim()
+    const hook = dash >= 0 ? body.slice(dash + 3).trim() : title === body ? '' : rest
     out.push({ file, title: title.trim(), hook, section })
   }
   return out
@@ -199,7 +207,10 @@ export const register: Register = on => {
     const toggle = (key: string) => () =>
       update($, expanded, keys => (keys.includes(key) ? keys.filter(k => k !== key) : [...keys, key]))
     const reasonsOf = (file: string) => [...(recalledMap[file] ?? []), ...(usedMap[file] ?? [])]
-    const usedCount = list.filter(one => one.file && reasonsOf(one.file).length > 0).length
+    // A file listed twice in the index counts once.
+    const countUsed = (some: readonly MemoryEntry[]) =>
+      new Set(some.filter(one => one.file && reasonsOf(one.file).length > 0).map(one => one.file)).size
+    const usedCount = countUsed(list)
 
     const bodyOf = async (path: string) => {
       try {
@@ -242,21 +253,22 @@ export const register: Register = on => {
     const sections = [...new Set(list.map(one => one.section))]
     for (const section of sections) {
       const inSection = list.filter(one => one.section === section)
-      const nUsed = inSection.filter(one => one.file && reasonsOf(one.file).length > 0).length
+      const nUsed = countUsed(inSection)
       if (!isAll && nUsed === 0) continue
       const foldKey = `fold:${section}`
       const isFolded = open.has(foldKey)
       rows.push(fold(foldKey, `${section} (${inSection.length}${nUsed ? `, ${nUsed} used` : ''})`, isFolded))
       if (isFolded) continue
       for (const [i, one] of inSection.entries()) {
-        const key = `row:${one.file || `${section}#${i}`}`
+        // By place, not by file: a file listed twice gets two rows that open apart.
+        const key = `row:${section}#${i}`
         const isOpen = open.has(key)
         const reasons = one.file ? reasonsOf(one.file) : []
         const isUsed = reasons.length > 0
         if (!isAll && !isUsed) continue
-        const tag = isUsed ? ` [${reasons.join(',')}]` : ''
         const head = `  ${isOpen ? '▾' : '▸'} ${isUsed ? '●' : '○'} `
-        const room = Math.max(1, width - head.length - tag.length)
+        const tag = cut(isUsed ? ` [${reasons.join(',')}]` : '', width - head.length)
+        const room = Math.max(0, width - head.length - tag.length)
         const titleText = cut(one.title, room)
         const hookText = cut(one.hook ? ` — ${one.hook}` : '', Math.max(0, room - titleText.length))
         rows.push(
