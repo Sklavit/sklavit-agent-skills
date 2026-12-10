@@ -6,6 +6,8 @@ export type MemoryEntry = { file: string; title: string; hook: string; section: 
 export type UsedMap = Record<string, string[]>
 /** The recalls of one session, by the session's id. */
 export type RecallState = { sessionId: string; map: UsedMap }
+/** A file open in the pane's own editor: its text and the version it was read at. */
+export type EditState = { path: string; text: string; version?: number }
 
 declare module 'claude-code' {
   interface PluginState {
@@ -18,6 +20,7 @@ declare module 'claude-code' {
       expanded: Shaped<string[]>
       showAll: Shaped<boolean>
       autoOpened: Shaped<boolean>
+      editing: Shaped<EditState | null>
     }
   }
 }
