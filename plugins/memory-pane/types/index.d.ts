@@ -4,6 +4,8 @@ export type LoadedFile = { path: string; type: string; tokens: number }
 export type MemoryEntry = { file: string; title: string; hook: string; section: string }
 /** Why a memory counts as used: file name -> reasons. */
 export type UsedMap = Record<string, string[]>
+/** The recalls of one session, by the session's id. */
+export type RecallState = { sessionId: string; map: UsedMap }
 
 declare module 'claude-code' {
   interface PluginState {
@@ -12,7 +14,7 @@ declare module 'claude-code' {
       memDir: Shaped<string>
       entries: Shaped<MemoryEntry[]>
       used: Shaped<UsedMap>
-      recalled: Shaped<UsedMap>
+      recalled: Shaped<RecallState>
       expanded: Shaped<string[]>
       showAll: Shaped<boolean>
     }
