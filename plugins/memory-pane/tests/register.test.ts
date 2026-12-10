@@ -1,6 +1,6 @@
-import type { SessionMessage, TurnCompleteInput } from 'claude-code'
+import type { CommandRunInput, On, SessionContextBreakdown, SessionMessage, TurnCompleteInput } from 'claude-code'
 import { expect, test } from 'claude-code/testing'
-import { addRecalls, mentions, usedFromMessages } from '../hooks/register'
+import { addRecalls, findIndex, joinPath, mentions, usedFromMessages } from '../hooks/register'
 
 const DIR = '/home/u/.claude/projects/p/memory'
 const FILES = ['scoping_report.md', 'testing.md']
@@ -78,4 +78,63 @@ test("a subagent's turn does not refresh the pane", async ($, on) => {
   expect(usageCalls).toBe(0)
   await $.turn.complete(turn as TurnCompleteInput)
   expect(usageCalls).toBe(1)
+})
+
+test('Windows paths: the index is found and paths join with a backslash', () => {
+  const index = 'C:\\Users\\u\\.claude\\projects\\p\\memory\\MEMORY.md'
+  const files = [
+    { path: 'C:\\repo\\CLAUDE.md', type: 'Project', tokens: 1 },
+    { path: index, type: 'AutoMem', tokens: 1 },
+  ]
+  expect(findIndex(files)?.path).toBe(index)
+  expect(joinPath('C:\\m', 'a.md')).toBe('C:\\m\\a.md')
+  expect(joinPath('/m', 'a.md')).toBe('/m/a.md')
+})
+
+/** Answers what the module asks of the engine; `fsFails` makes every file read reject. */
+function engine(on: On, { fsFails = false } = {}) {
+  const seen = { opens: 0, state: new Map<string, unknown>() }
+  on('command.register', () => ({ value: { command: 'memories' } }))
+  on('ui.open', () => (seen.opens++, { value: { isPlaced: true } }))
+  on('session.start', (_$, e) => ({ cwd: e.cwd }))
+  on('session.id', () => ({ value: 's1' }))
+  on('session.messages', () => ({ value: [] }))
+  on('session.usage', () => ({
+    value: {
+      startedAt: 0,
+      context: {
+        tokens: 0,
+        window: 1,
+        breakdown: {
+          categories: [], totalTokens: 0, maxTokens: 1, rawMaxTokens: 1, autocompactSource: 'model-default',
+          percentage: 0, gridRows: [], model: 'test', mcpTools: [], agents: [], isAutoCompactEnabled: true,
+          apiUsage: null, memoryFiles: [{ path: '/m/memory/MEMORY.md', type: 'AutoMem', tokens: 1 }],
+        } satisfies SessionContextBreakdown,
+      },
+      rateLimits: [],
+    },
+  }))
+  on('fs.read', () => {
+    if (fsFails) throw new Error('ENOENT')
+    return { value: '' }
+  })
+  return seen
+}
+
+const start = { cwd: '/w', surface: 'terminal' as const }
+
+test('the pane opens by itself once, and only in an interactive session', async ($, on) => {
+  const seen = engine(on)
+  await $.session.start({ ...start, isInteractive: false })
+  expect(seen.opens).toBe(0)
+  await $.session.start({ ...start, isInteractive: true })
+  await $.session.start({ ...start, isInteractive: true })
+  expect(seen.opens).toBe(1)
+})
+
+test('/memories opens the pane when MEMORY.md cannot be read, and keeps its text from the model', async ($, on) => {
+  const seen = engine(on, { fsFails: true })
+  const result = await $.command.run({ command: 'memories', args: '' } as CommandRunInput)
+  expect(seen.opens).toBe(1)
+  expect(result).toMatchObject({ text: 'Memories pane opened.', isTextDisplayOnly: true })
 })
