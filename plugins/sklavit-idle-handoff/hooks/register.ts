@@ -3,7 +3,13 @@ import type { EngineInterface, PluginOptions, Register, SessionContextUsage, Tim
 const DEFAULT_IDLE_MINUTES = 50
 // Below this many conversation tokens a cold re-read is cheap: no handoff needed.
 const DEFAULT_MIN_TOKENS = 40_000
+const DEFAULT_POKES = 3
 const HANDOFF_COMMAND = 'mattpocock-skills:handoff'
+
+// No effort named: another level would rewrite the whole conversation into a new cache entry.
+export const KEEP_WARM_PROMPT =
+  'Keep-alive ping from a plugin, to keep the prompt cache warm. Reply with "ok" only. ' +
+  'You have no tools; answer at once without thinking it over.'
 
 const LAST_TURN = { plugin: 'sklavit-idle-handoff', key: 'lastTurn' } as const
 
@@ -35,6 +41,8 @@ type State = {
   generation: number
   // Set while the handoff turn runs: its turn.complete must not re-arm, or it repeats every idle stretch.
   isHandingOff: boolean
+  // Pokes sent since the last user turn.
+  pokes: number
 }
 
 function nonNegative(raw: unknown): number | undefined {
@@ -45,6 +53,7 @@ function nonNegative(raw: unknown): number | undefined {
 
 const idleDelayMs = (options: PluginOptions) => (nonNegative(options.idleMinutes) || DEFAULT_IDLE_MINUTES) * 60_000
 const minTokens = (options: PluginOptions) => nonNegative(options.minTokens) ?? DEFAULT_MIN_TOKENS
+const maxPokes = (options: PluginOptions) => Math.floor(nonNegative(options.pokes) ?? DEFAULT_POKES)
 const approx = (n: number) => (n < 1000 ? `${n}` : `${Math.round(n / 1000)}k`)
 
 /** The conversation as /context's Messages row counts it; the whole context when there is no breakdown. */
@@ -63,14 +72,61 @@ function forget($: EngineInterface) {
   return $.state.set(LAST_TURN, null).catch(() => {})
 }
 
-async function handOffIfWorthIt($: EngineInterface, state: State, floor: number) {
+async function remember($: EngineInterface, state: State, at: number) {
+  const sessionId = await $.session.id()
+  await $.state.set(LAST_TURN, { sessionId, at, pokes: state.pokes })
+}
+
+/**
+ * Inside cmux, `cmux notify` on this session's surface: a macOS banner plus the pane ring and sidebar
+ * badge. Elsewhere, or when it fails, the person's own notification channel.
+ */
+async function notify($: EngineInterface, title: string, body: string) {
+  const cmux = await $.env.get('CMUX_BUNDLED_CLI_PATH')
+  const surface = await $.env.get('CMUX_SURFACE_ID')
+  if (cmux && surface) {
+    const sent = await $.process
+      .run([cmux, 'notify', '--title', title, '--body', body, '--surface', surface], { timeoutMs: 5_000 })
+      .catch(() => undefined)
+    if (sent?.exitCode === 0) return
+  }
+  await $.ui.notify(body, { title, key: 'idle-poke' }).catch(() => {})
+}
+
+/** Notifies the person and re-reads the conversation through the cache, which renews its lifetime. */
+async function poke($: EngineInterface, state: State, options: PluginOptions, armed: number) {
+  state.pokes++
+  const at = await $.clock.now()
+  const total = maxPokes(options)
+  const left = total - state.pokes
+  const minutes = idleDelayMs(options) / 60_000
+  await notify($, 'Session going cold', `Idle ${minutes}m: ${left === 0 ? 'handoff next' : `${left} more poke(s) before handoff`}.`)
+  const reply = await $.model.fork({ prompt: KEEP_WARM_PROMPT }).catch(() => undefined)
+  $.ui.log(
+    reply?.isAnswered
+      ? `poke ${state.pokes}/${total}: cache read ${approx(reply.usage.cache_read_input_tokens)} tokens`
+      : `poke ${state.pokes}/${total}: no keep-warm reply (${reply ? reply.reason : 'fork failed'})`,
+  )
+  // A turn started meanwhile: it owns the timer now.
+  if (armed !== state.generation) return
+  schedule($, state, idleDelayMs(options), options)
+  await remember($, state, at)
+  if (armed !== state.generation) await forget($)
+}
+
+async function onIdle($: EngineInterface, state: State, options: PluginOptions) {
+  const armed = state.generation
   try {
+    const floor = minTokens(options)
     const { context } = await $.session.usage({ breakdown: 'full' })
+    // A turn started meanwhile: the person is back.
+    if (armed !== state.generation) return
     const conversation = conversationTokens(context) ?? 0
     if (conversation < floor) {
       $.ui.log(`no handoff: the conversation is ${approx(conversation)} tokens, under the ${approx(floor)} floor`)
       return
     }
+    if (state.pokes < maxPokes(options)) return await poke($, state, options, armed)
     state.isHandingOff = true
     await $.command.run({ command: HANDOFF_COMMAND, args: BRIEF })
   } catch {
@@ -79,26 +135,26 @@ async function handOffIfWorthIt($: EngineInterface, state: State, floor: number)
   }
 }
 
-function schedule($: EngineInterface, state: State, ms: number, floor: number) {
+function schedule($: EngineInterface, state: State, ms: number, options: PluginOptions) {
   state.timer = $.clock.after(ms, () => {
     state.timer = undefined
-    void handOffIfWorthIt($, state, floor)
+    void onIdle($, state, options)
   })
 }
 
 async function arm($: EngineInterface, state: State, options: PluginOptions) {
   disarm(state)
+  state.pokes = 0
   const armed = state.generation
   const idleSince = await $.clock.now()
-  const sessionId = await $.session.id()
   if (armed !== state.generation) return
-  schedule($, state, idleDelayMs(options), minTokens(options))
-  await $.state.set(LAST_TURN, { sessionId, at: idleSince })
+  schedule($, state, idleDelayMs(options), options)
+  await remember($, state, idleSince)
   // A turn.start that disarmed meanwhile may have cleared it before this write landed.
   if (armed !== state.generation) await forget($)
 }
 
-/** After a reload, which cancels the timer: re-arms for what is left of the delay since the last turn. */
+/** After a reload, which cancels the timer: re-arms for what is left of the delay since the last turn or poke. */
 async function rearm($: EngineInterface, state: State, options: PluginOptions) {
   disarm(state)
   const armed = state.generation
@@ -107,16 +163,20 @@ async function rearm($: EngineInterface, state: State, options: PluginOptions) {
   const now = await $.clock.now()
   if (armed !== state.generation || !last || last.sessionId !== sessionId) return
   const left = last.at + idleDelayMs(options) - now
-  if (left > 0) schedule($, state, left, minTokens(options))
+  if (left <= 0) return
+  // An older version stored no count.
+  state.pokes = last.pokes ?? 0
+  schedule($, state, left, options)
 }
 
 /**
  * Arms a timer when a main-loop turn completes and cancels it when the next turn starts or the session
- * ends. When it fires and the conversation is big enough, runs the handoff skill with BRIEF as its
- * argument, once per idle stretch.
+ * ends. When it fires and the conversation is big enough, pokes: a notification plus a keep-warm fork,
+ * then waits again. After `pokes` pokes, runs the handoff skill with BRIEF as its argument, once per
+ * idle stretch.
  */
 export const register: Register = (on, options) => {
-  const state: State = { generation: 0, isHandingOff: false }
+  const state: State = { generation: 0, isHandingOff: false, pokes: 0 }
 
   on('turn.start', async ($, e, next) => {
     disarm(state)

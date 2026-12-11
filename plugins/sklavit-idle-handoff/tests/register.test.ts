@@ -1,13 +1,14 @@
 import type { ContextCategory, ContextCategoryKind, On, SessionContextBreakdown, TurnCompleteInput } from 'claude-code'
 import { type Engine, expect, mock, test, tier } from 'claude-code/testing'
-import { BRIEF } from '../hooks/register'
+import { BRIEF, KEEP_WARM_PROMPT } from '../hooks/register'
 
 tier('user')
 
 const MIN = 60_000
 const T0 = Date.parse('2026-11-10T18:00:00')
 
-type Stored = { sessionId: string; at: number } | null
+type Stored = { sessionId: string; at: number; pokes?: number } | null
+const NO_POKES = { options: { pokes: 0 } }
 
 const row = (name: string, tokens: number, kind: ContextCategoryKind = 'used'): ContextCategory =>
   ({ name, tokens, kind, color: 'inactive', isDeferred: false })
@@ -22,9 +23,9 @@ function breakdown(messages: number): SessionContextBreakdown {
 }
 
 /** Answers everything the module reads beneath it, and records each command it runs. */
-function setup(on: On, { messages = 200_000, stored = null as Stored, runThrows = false } = {}) {
+function setup(on: On, { messages = 200_000, stored = null as Stored, runThrows = false, forkAnswers = true, cmuxExit = undefined as number | undefined } = {}) {
   const clock = mock.clock(on, { now: T0 })
-  const seen = { runs: [] as { command: string; args: string }[], logs: [] as string[], stored }
+  const seen = { runs: [] as { command: string; args: string }[], logs: [] as string[], notes: [] as string[], forks: [] as string[], cmux: [] as string[][], stored }
   on('session.usage', () => ({ value: { startedAt: 0, context: { tokens: messages + 20_000, window: 1_000_000, breakdown: breakdown(messages) }, rateLimits: [] } }))
   on('command.run', (_$, e) => {
     if (runThrows) throw new Error('unknown command')
@@ -32,6 +33,22 @@ function setup(on: On, { messages = 200_000, stored = null as Stored, runThrows 
     return {}
   })
   on('ui.log', (_$, e) => (seen.logs.push(e.text), { value: undefined }))
+  on('ui.notify', (_$, e) => (seen.notes.push(e.text), { value: { isSent: true as const, channel: 'client' as const } }))
+  const env: Record<string, string> = cmuxExit === undefined ? {} : { CMUX_BUNDLED_CLI_PATH: '/bin/cmux', CMUX_SURFACE_ID: 'S1' }
+  on('env.get', (_$, e) => ({ value: env[e.name] }))
+  on('process.run', (_$, e) => {
+    seen.cmux.push([...e.argv])
+    return { value: { exitCode: cmuxExit ?? 1, stdout: '', stderr: '' } as never }
+  })
+  on('model.fork', (_$, e) => {
+    seen.forks.push(e.prompt)
+    const usage = { input_tokens: 10, output_tokens: 1, cache_read_input_tokens: 180_000, cache_creation_input_tokens: 0 }
+    return {
+      value: forkAnswers
+        ? ({ isAnswered: true, text: 'ok', usage } as never)
+        : ({ isAnswered: false, reason: 'nothing-to-fork' } as const),
+    }
+  })
   on('turn.start', (_$, e) => ({ turnId: e.turnId }))
   on('turn.complete', (_$, e) => ({ text: e.answer }))
   on('session.end', (_$, e) => ({ sessionId: e.sessionId }))
@@ -55,7 +72,7 @@ async function idle(clock: { advance(ms: number): Promise<void>; settle(): Promi
   await clock.settle()
 }
 
-test('runs the handoff with the brief 50 minutes after the last turn', async ($, on) => {
+test('runs the handoff with the brief 50 minutes after the last turn', NO_POKES, async ($, on) => {
   const { clock, seen } = setup(on)
   await turnDone($)
   await idle(clock, 50 * MIN - 1)
@@ -64,7 +81,7 @@ test('runs the handoff with the brief 50 minutes after the last turn', async ($,
   expect(seen.runs).toEqual([{ command: 'mattpocock-skills:handoff', args: BRIEF }])
 })
 
-test('the idleMinutes option overrides the delay', { options: { idleMinutes: 5 } }, async ($, on) => {
+test('the idleMinutes option overrides the delay', { options: { idleMinutes: 5, pokes: 0 } }, async ($, on) => {
   const { clock, seen } = setup(on)
   await turnDone($)
   await idle(clock, 5 * MIN + 1)
@@ -95,7 +112,7 @@ test('a subagent turn does not arm the timer', async ($, on) => {
   expect(seen.runs).toEqual([])
 })
 
-test('a conversation under the floor gets no handoff', async ($, on) => {
+test('a conversation under the floor gets no handoff', NO_POKES, async ($, on) => {
   const { clock, seen } = setup(on, { messages: 12_000 })
   await turnDone($)
   await idle(clock, 50 * MIN + 1)
@@ -103,14 +120,14 @@ test('a conversation under the floor gets no handoff', async ($, on) => {
   expect(seen.logs).toEqual(['no handoff: the conversation is 12k tokens, under the 40k floor'])
 })
 
-test('the minTokens option moves the floor', { options: { minTokens: 10_000 } }, async ($, on) => {
+test('the minTokens option moves the floor', { options: { minTokens: 10_000, pokes: 0 } }, async ($, on) => {
   const { clock, seen } = setup(on, { messages: 12_000 })
   await turnDone($)
   await idle(clock, 50 * MIN + 1)
   expect(seen.runs.length).toBe(1)
 })
 
-test('the handoff turn does not re-arm: one handoff per idle stretch', async ($, on) => {
+test('the handoff turn does not re-arm: one handoff per idle stretch', NO_POKES, async ($, on) => {
   const { clock, seen } = setup(on)
   await turnDone($)
   await idle(clock, 50 * MIN + 1)
@@ -120,7 +137,7 @@ test('the handoff turn does not re-arm: one handoff per idle stretch', async ($,
   expect(seen.runs.length).toBe(1)
 })
 
-test('the user turn after a handoff arms again', async ($, on) => {
+test('the user turn after a handoff arms again', NO_POKES, async ($, on) => {
   const { clock, seen } = setup(on)
   await turnDone($)
   await idle(clock, 50 * MIN + 1)
@@ -132,16 +149,16 @@ test('the user turn after a handoff arms again', async ($, on) => {
   expect(seen.runs.length).toBe(2)
 })
 
-test('a failed command run lets the next turn re-arm', async ($, on) => {
+test('a failed command run lets the next turn re-arm', NO_POKES, async ($, on) => {
   const { clock, seen } = setup(on, { runThrows: true })
   await turnDone($)
   await idle(clock, 50 * MIN + 1)
   await turnStart($)
   await turnDone($)
-  expect(seen.stored).toEqual({ sessionId: 's1', at: T0 + 50 * MIN + 1 })
+  expect(seen.stored).toEqual({ sessionId: 's1', at: T0 + 50 * MIN + 1, pokes: 0 })
 })
 
-test('a reload re-arms for the time left since the last turn', async ($, on) => {
+test('a reload re-arms for the time left since the last turn', NO_POKES, async ($, on) => {
   const { clock, seen } = setup(on, { stored: { sessionId: 's1', at: T0 - 20 * MIN } })
   await reload($)
   await idle(clock, 30 * MIN - 1)
@@ -155,4 +172,90 @@ test('a reload past the deadline does nothing', async ($, on) => {
   await reload($)
   await idle(clock, 3 * 60 * MIN)
   expect(seen.runs).toEqual([])
+})
+
+test('pokes 3 times, 50 minutes apart, then hands off', async ($, on) => {
+  const { clock, seen } = setup(on)
+  await turnDone($)
+  await idle(clock, 50 * MIN + 1)
+  expect(seen.notes).toEqual(['Idle 50m: 2 more poke(s) before handoff.'])
+  expect(seen.forks).toEqual([KEEP_WARM_PROMPT])
+  expect(seen.logs).toEqual(['poke 1/3: cache read 180k tokens'])
+  await idle(clock, 100 * MIN)
+  expect(seen.notes.length).toBe(3)
+  expect(seen.notes[2]).toBe('Idle 50m: handoff next.')
+  expect(seen.runs).toEqual([])
+  await idle(clock, 50 * MIN)
+  expect(seen.runs).toEqual([{ command: 'mattpocock-skills:handoff', args: BRIEF }])
+  expect(seen.forks.length).toBe(3)
+})
+
+test('a user turn between pokes starts the count again', async ($, on) => {
+  const { clock, seen } = setup(on)
+  await turnDone($)
+  await idle(clock, 100 * MIN + 1)
+  expect(seen.forks.length).toBe(2)
+  await turnStart($)
+  await turnDone($)
+  await idle(clock, 150 * MIN + 1)
+  expect(seen.forks.length).toBe(5)
+  expect(seen.runs).toEqual([])
+})
+
+test('a poke stores its time and count', async ($, on) => {
+  const { clock, seen } = setup(on)
+  await turnDone($)
+  await idle(clock, 50 * MIN + 1)
+  expect(seen.stored).toEqual({ sessionId: 's1', at: T0 + 50 * MIN, pokes: 1 })
+})
+
+test('a reload between pokes resumes the count', async ($, on) => {
+  const { clock, seen } = setup(on, { stored: { sessionId: 's1', at: T0 - 20 * MIN, pokes: 3 } })
+  await reload($)
+  await idle(clock, 30 * MIN + 1)
+  expect(seen.forks).toEqual([])
+  expect(seen.runs.length).toBe(1)
+})
+
+test('a stored value with no count resumes at the first poke', async ($, on) => {
+  const { clock, seen } = setup(on, { stored: { sessionId: 's1', at: T0 - 20 * MIN } })
+  await reload($)
+  await idle(clock, 30 * MIN + 1)
+  expect(seen.forks.length).toBe(1)
+  expect(seen.runs).toEqual([])
+})
+
+test('a fork with no reply is logged and the pokes go on', async ($, on) => {
+  const { clock, seen } = setup(on, { forkAnswers: false })
+  await turnDone($)
+  await idle(clock, 50 * MIN + 1)
+  expect(seen.logs).toEqual(['poke 1/3: no keep-warm reply (nothing-to-fork)'])
+  await idle(clock, 150 * MIN)
+  expect(seen.runs.length).toBe(1)
+})
+
+test('a conversation under the floor gets no poke', async ($, on) => {
+  const { clock, seen } = setup(on, { messages: 12_000 })
+  await turnDone($)
+  await idle(clock, 3 * 60 * MIN)
+  expect(seen.forks).toEqual([])
+  expect(seen.notes).toEqual([])
+})
+
+test('inside cmux a poke notifies through cmux notify on this surface', async ($, on) => {
+  const { clock, seen } = setup(on, { cmuxExit: 0 })
+  await turnDone($)
+  await idle(clock, 50 * MIN + 1)
+  expect(seen.cmux).toEqual([
+    ['/bin/cmux', 'notify', '--title', 'Session going cold', '--body', 'Idle 50m: 2 more poke(s) before handoff.', '--surface', 'S1'],
+  ])
+  expect(seen.notes).toEqual([])
+})
+
+test('a failed cmux notify falls back to the notification channel', async ($, on) => {
+  const { clock, seen } = setup(on, { cmuxExit: 1 })
+  await turnDone($)
+  await idle(clock, 50 * MIN + 1)
+  expect(seen.cmux.length).toBe(1)
+  expect(seen.notes).toEqual(['Idle 50m: 2 more poke(s) before handoff.'])
 })
