@@ -43,6 +43,8 @@ type State = {
   isHandingOff: boolean
   // Pokes sent since the last user turn.
   pokes: number
+  // cmux's CLI and this session's surface, read at the first poke; null outside cmux.
+  cmux?: [cli: string, surface: string] | null
 }
 
 function nonNegative(raw: unknown): number | undefined {
@@ -77,16 +79,28 @@ async function remember($: EngineInterface, state: State, at: number) {
   await $.state.set(LAST_TURN, { sessionId, at, pokes: state.pokes })
 }
 
+/** Starts the next idle wait from `at` and stores it, unless a turn overtook the arm made at `armed`. */
+async function restart($: EngineInterface, state: State, options: PluginOptions, armed: number, at: number) {
+  if (armed !== state.generation) return
+  schedule($, state, idleDelayMs(options), options)
+  await remember($, state, at)
+  // A turn.start that disarmed meanwhile may have cleared it before this write landed.
+  if (armed !== state.generation) await forget($)
+}
+
 /**
  * Inside cmux, `cmux notify` on this session's surface: a macOS banner plus the pane ring and sidebar
  * badge. Elsewhere, or when it fails, the person's own notification channel.
  */
-async function notify($: EngineInterface, title: string, body: string) {
-  const cmux = await $.env.get('CMUX_BUNDLED_CLI_PATH')
-  const surface = await $.env.get('CMUX_SURFACE_ID')
-  if (cmux && surface) {
+async function notify($: EngineInterface, state: State, title: string, body: string) {
+  if (state.cmux === undefined) {
+    const [cli, surface] = await Promise.all([$.env.get('CMUX_BUNDLED_CLI_PATH'), $.env.get('CMUX_SURFACE_ID')])
+    state.cmux = cli && surface ? [cli, surface] : null
+  }
+  if (state.cmux) {
+    const [cli, surface] = state.cmux
     const sent = await $.process
-      .run([cmux, 'notify', '--title', title, '--body', body, '--surface', surface], { timeoutMs: 5_000 })
+      .run([cli, 'notify', '--title', title, '--body', body, '--surface', surface], { timeoutMs: 5_000 })
       .catch(() => undefined)
     if (sent?.exitCode === 0) return
   }
@@ -96,35 +110,37 @@ async function notify($: EngineInterface, title: string, body: string) {
 /** Notifies the person and re-reads the conversation through the cache, which renews its lifetime. */
 async function poke($: EngineInterface, state: State, options: PluginOptions, armed: number) {
   state.pokes++
-  const at = await $.clock.now()
+  // The next wait starts now, not when the replies come.
+  await restart($, state, options, armed, await $.clock.now())
   const total = maxPokes(options)
   const left = total - state.pokes
   const minutes = idleDelayMs(options) / 60_000
-  await notify($, 'Session going cold', `Idle ${minutes}m: ${left === 0 ? 'handoff next' : `${left} more poke(s) before handoff`}.`)
-  const reply = await $.model.fork({ prompt: KEEP_WARM_PROMPT }).catch(() => undefined)
+  const next = left === 0 ? 'handoff next' : `${left} more poke(s) before handoff`
+  const [, reply] = await Promise.all([
+    notify($, state, 'Session going cold', `Idle ${minutes}m: ${next}.`),
+    $.model.fork({ prompt: KEEP_WARM_PROMPT }).catch(() => undefined),
+  ])
   $.ui.log(
     reply?.isAnswered
       ? `poke ${state.pokes}/${total}: cache read ${approx(reply.usage.cache_read_input_tokens)} tokens`
       : `poke ${state.pokes}/${total}: no keep-warm reply (${reply ? reply.reason : 'fork failed'})`,
   )
-  // A turn started meanwhile: it owns the timer now.
-  if (armed !== state.generation) return
-  schedule($, state, idleDelayMs(options), options)
-  await remember($, state, at)
-  if (armed !== state.generation) await forget($)
 }
 
 async function onIdle($: EngineInterface, state: State, options: PluginOptions) {
   const armed = state.generation
   try {
-    const floor = minTokens(options)
-    const { context } = await $.session.usage({ breakdown: 'full' })
-    // A turn started meanwhile: the person is back.
-    if (armed !== state.generation) return
-    const conversation = conversationTokens(context) ?? 0
-    if (conversation < floor) {
-      $.ui.log(`no handoff: the conversation is ${approx(conversation)} tokens, under the ${approx(floor)} floor`)
-      return
+    // The size is read once per idle stretch: a conversation does not grow while idle.
+    if (state.pokes === 0) {
+      const floor = minTokens(options)
+      const { context } = await $.session.usage({ breakdown: 'full' })
+      // A turn started meanwhile: the person is back.
+      if (armed !== state.generation) return
+      const conversation = conversationTokens(context) ?? 0
+      if (conversation < floor) {
+        $.ui.log(`no handoff: the conversation is ${approx(conversation)} tokens, under the ${approx(floor)} floor`)
+        return
+      }
     }
     if (state.pokes < maxPokes(options)) return await poke($, state, options, armed)
     state.isHandingOff = true
@@ -146,12 +162,7 @@ async function arm($: EngineInterface, state: State, options: PluginOptions) {
   disarm(state)
   state.pokes = 0
   const armed = state.generation
-  const idleSince = await $.clock.now()
-  if (armed !== state.generation) return
-  schedule($, state, idleDelayMs(options), options)
-  await remember($, state, idleSince)
-  // A turn.start that disarmed meanwhile may have cleared it before this write landed.
-  if (armed !== state.generation) await forget($)
+  await restart($, state, options, armed, await $.clock.now())
 }
 
 /** After a reload, which cancels the timer: re-arms for what is left of the delay since the last turn or poke. */

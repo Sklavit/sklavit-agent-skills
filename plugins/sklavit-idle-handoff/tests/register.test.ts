@@ -9,6 +9,7 @@ const T0 = Date.parse('2026-11-10T18:00:00')
 
 type Stored = { sessionId: string; at: number; pokes?: number } | null
 const NO_POKES = { options: { pokes: 0 } }
+const FIRST_POKE = 'Idle 50m: 2 more poke(s) before handoff.'
 
 const row = (name: string, tokens: number, kind: ContextCategoryKind = 'used'): ContextCategory =>
   ({ name, tokens, kind, color: 'inactive', isDeferred: false })
@@ -23,10 +24,28 @@ function breakdown(messages: number): SessionContextBreakdown {
 }
 
 /** Answers everything the module reads beneath it, and records each command it runs. */
-function setup(on: On, { messages = 200_000, stored = null as Stored, runThrows = false, forkAnswers = true, cmuxExit = undefined as number | undefined } = {}) {
+function setup(
+  on: On,
+  {
+    messages = 200_000,
+    stored = null as Stored,
+    runThrows = false,
+    forkAnswers = true,
+    cmuxExit = undefined as number | undefined,
+    hangs = '' as '' | 'cmux' | 'fork',
+  } = {},
+) {
   const clock = mock.clock(on, { now: T0 })
-  const seen = { runs: [] as { command: string; args: string }[], logs: [] as string[], notes: [] as string[], forks: [] as string[], cmux: [] as string[][], stored }
-  on('session.usage', () => ({ value: { startedAt: 0, context: { tokens: messages + 20_000, window: 1_000_000, breakdown: breakdown(messages) }, rateLimits: [] } }))
+  const seen = {
+    runs: [] as { command: string; args: string }[],
+    logs: [] as string[],
+    notes: [] as string[],
+    forks: [] as string[],
+    cmux: [] as string[][],
+    usageReads: 0,
+    stored,
+  }
+  on('session.usage', () => (seen.usageReads++, { value: { startedAt: 0, context: { tokens: messages + 20_000, window: 1_000_000, breakdown: breakdown(messages) }, rateLimits: [] } }))
   on('command.run', (_$, e) => {
     if (runThrows) throw new Error('unknown command')
     seen.runs.push({ command: e.command, args: e.args })
@@ -34,14 +53,16 @@ function setup(on: On, { messages = 200_000, stored = null as Stored, runThrows 
   })
   on('ui.log', (_$, e) => (seen.logs.push(e.text), { value: undefined }))
   on('ui.notify', (_$, e) => (seen.notes.push(e.text), { value: { isSent: true as const, channel: 'client' as const } }))
-  const env: Record<string, string> = cmuxExit === undefined ? {} : { CMUX_BUNDLED_CLI_PATH: '/bin/cmux', CMUX_SURFACE_ID: 'S1' }
-  on('env.get', (_$, e) => ({ value: env[e.name] }))
+  mock.env(on, cmuxExit === undefined ? {} : { CMUX_BUNDLED_CLI_PATH: '/bin/cmux', CMUX_SURFACE_ID: 'S1' })
+  const never = new Promise<never>(() => {})
   on('process.run', (_$, e) => {
     seen.cmux.push([...e.argv])
+    if (hangs === 'cmux') return never
     return { value: { exitCode: cmuxExit ?? 1, stdout: '', stderr: '' } as never }
   })
   on('model.fork', (_$, e) => {
     seen.forks.push(e.prompt)
+    if (hangs === 'fork') return never
     const usage = { input_tokens: 10, output_tokens: 1, cache_read_input_tokens: 180_000, cache_creation_input_tokens: 0 }
     return {
       value: forkAnswers
@@ -81,7 +102,7 @@ test('runs the handoff with the brief 50 minutes after the last turn', NO_POKES,
   expect(seen.runs).toEqual([{ command: 'mattpocock-skills:handoff', args: BRIEF }])
 })
 
-test('the idleMinutes option overrides the delay', { options: { idleMinutes: 5, pokes: 0 } }, async ($, on) => {
+test('the idleMinutes option overrides the delay', { options: { ...NO_POKES.options, idleMinutes: 5 } }, async ($, on) => {
   const { clock, seen } = setup(on)
   await turnDone($)
   await idle(clock, 5 * MIN + 1)
@@ -120,7 +141,7 @@ test('a conversation under the floor gets no handoff', NO_POKES, async ($, on) =
   expect(seen.logs).toEqual(['no handoff: the conversation is 12k tokens, under the 40k floor'])
 })
 
-test('the minTokens option moves the floor', { options: { minTokens: 10_000, pokes: 0 } }, async ($, on) => {
+test('the minTokens option moves the floor', { options: { ...NO_POKES.options, minTokens: 10_000 } }, async ($, on) => {
   const { clock, seen } = setup(on, { messages: 12_000 })
   await turnDone($)
   await idle(clock, 50 * MIN + 1)
@@ -178,7 +199,7 @@ test('pokes 3 times, 50 minutes apart, then hands off', async ($, on) => {
   const { clock, seen } = setup(on)
   await turnDone($)
   await idle(clock, 50 * MIN + 1)
-  expect(seen.notes).toEqual(['Idle 50m: 2 more poke(s) before handoff.'])
+  expect(seen.notes).toEqual([FIRST_POKE])
   expect(seen.forks).toEqual([KEEP_WARM_PROMPT])
   expect(seen.logs).toEqual(['poke 1/3: cache read 180k tokens'])
   await idle(clock, 100 * MIN)
@@ -247,7 +268,7 @@ test('inside cmux a poke notifies through cmux notify on this surface', async ($
   await turnDone($)
   await idle(clock, 50 * MIN + 1)
   expect(seen.cmux).toEqual([
-    ['/bin/cmux', 'notify', '--title', 'Session going cold', '--body', 'Idle 50m: 2 more poke(s) before handoff.', '--surface', 'S1'],
+    ['/bin/cmux', 'notify', '--title', 'Session going cold', '--body', FIRST_POKE, '--surface', 'S1'],
   ])
   expect(seen.notes).toEqual([])
 })
@@ -257,5 +278,29 @@ test('a failed cmux notify falls back to the notification channel', async ($, on
   await turnDone($)
   await idle(clock, 50 * MIN + 1)
   expect(seen.cmux.length).toBe(1)
-  expect(seen.notes).toEqual(['Idle 50m: 2 more poke(s) before handoff.'])
+  expect(seen.notes).toEqual([FIRST_POKE])
+})
+
+test('reads the conversation size once per idle stretch', async ($, on) => {
+  const { clock, seen } = setup(on)
+  await turnDone($)
+  await idle(clock, 200 * MIN + 1)
+  expect(seen.runs.length).toBe(1)
+  expect(seen.usageReads).toBe(1)
+})
+
+test('a slow cmux notify does not hold back the keep-warm fork', async ($, on) => {
+  const { clock, seen } = setup(on, { cmuxExit: 0, hangs: 'cmux' })
+  await turnDone($)
+  await idle(clock, 50 * MIN + 1)
+  expect(seen.cmux.length).toBe(1)
+  expect(seen.forks).toEqual([KEEP_WARM_PROMPT])
+})
+
+test('a slow keep-warm fork does not delay the next poke', async ($, on) => {
+  const { clock, seen } = setup(on, { hangs: 'fork' })
+  await turnDone($)
+  await idle(clock, 50 * MIN + 1)
+  await idle(clock, 50 * MIN)
+  expect(seen.forks.length).toBe(2)
 })
