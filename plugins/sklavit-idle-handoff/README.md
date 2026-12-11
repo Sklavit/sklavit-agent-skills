@@ -2,8 +2,9 @@
 
 A Claude Code mod. After the session is idle for a set time, it pokes you: a notification, and a
 keep-warm request that renews the prompt cache. After a set number of pokes with no reply, it runs
-`/mattpocock-skills:handoff` while the prompt cache is still warm. The handoff document goes to the OS temporary directory. When you come back
-after the cache has expired, run `/clear` and continue from that document instead of a big, cold context.
+`/mattpocock-skills:handoff` while the prompt cache is still warm. The handoff document goes to
+the OS temporary directory. When you come back after the cache has expired, run `/clear` and continue
+from that document instead of a big, cold context.
 
 ## Install
 
@@ -27,8 +28,9 @@ after the cache has expired, run `/clear` and continue from that document instea
     the session's surface. Elsewhere, or when that fails, it uses your Claude Code notification channel.
   - A keep-warm fork of the conversation (`$.model.fork`, no tools, no effort change). It reads the whole
     conversation from the cache, which renews the cache lifetime. The transcript shows the tokens read.
-- After the last poke, the next timer runs `/mattpocock-skills:handoff` with a brief as the argument. The brief tells the model to
-  keep the goal, the next action, the files, the decisions, the blockers and the state.
+- After the last poke, the next timer runs `/mattpocock-skills:handoff` with a brief as the argument.
+  The brief tells the model to keep the goal, the next action, the files, the decisions, the blockers
+  and the state.
 - It runs one handoff for each idle stretch. The handoff turn does not start a new timer.
 - Your next turn sets the poke count back to 0.
 - A reload of the mod keeps the time of the last turn or poke, and the poke count, and starts the timer
@@ -39,7 +41,7 @@ after the cache has expired, run `/clear` and continue from that document instea
 | Option | Default | Meaning |
 | --- | --- | --- |
 | `idleMinutes` | `50` | Minutes idle before each poke and before the handoff. |
-| `minTokens` | `40000` | Skip conversations smaller than this: no pokes, no handoff. System prompt and tools do not count. |
+| `minTokens` | `40000` | Skip smaller conversations: no pokes, no handoff. System prompt and tools do not count. |
 | `pokes` | `3` | Pokes before the handoff. `0` runs the handoff at the first timer. |
 
 ## Limits
