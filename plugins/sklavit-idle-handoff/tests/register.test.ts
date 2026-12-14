@@ -33,6 +33,7 @@ function setup(
     forkAnswers = true,
     cmuxExit = undefined as number | undefined,
     hangs = '' as '' | 'cmux' | 'fork',
+    pokeWrite = undefined as Promise<void> | 'fails' | undefined,
   } = {},
 ) {
   const clock = mock.clock(on, { now: T0 })
@@ -42,6 +43,7 @@ function setup(
     notes: [] as string[],
     forks: [] as string[],
     cmux: [] as string[][],
+    cancels: [] as string[],
     usageReads: 0,
     stored,
   }
@@ -53,6 +55,7 @@ function setup(
   })
   on('ui.log', (_$, e) => (seen.logs.push(e.text), { value: undefined }))
   on('ui.notify', (_$, e) => (seen.notes.push(e.text), { value: { isSent: true as const, channel: 'client' as const } }))
+  on('ui.cancelNotify', (_$, e) => (seen.cancels.push(e.key), { value: { isSent: true } }))
   mock.env(on, cmuxExit === undefined ? {} : { CMUX_BUNDLED_CLI_PATH: '/bin/cmux', CMUX_SURFACE_ID: 'S1' })
   const never = new Promise<never>(() => {})
   on('process.run', (_$, e) => {
@@ -76,7 +79,10 @@ function setup(
   on('session.start', (_$, e) => ({ cwd: e.cwd }))
   on('session.id', () => ({ value: 's1' }))
   on('state.get', () => ({ value: { value: seen.stored, version: 0 } }))
-  on('state.set', (_$, e) => {
+  on('state.set', async (_$, e) => {
+    // A poke's write: held until the test lets it land, or refused.
+    if ((e.value as Stored)?.pokes && pokeWrite === 'fails') return { deny: 'storage error' }
+    if ((e.value as Stored)?.pokes) await pokeWrite
     seen.stored = e.value as Stored
     return { value: { isSet: true as const, version: 1 } }
   })
@@ -138,7 +144,7 @@ test('a conversation under the floor gets no handoff', NO_POKES, async ($, on) =
   await turnDone($)
   await idle(clock, 50 * MIN + 1)
   expect(seen.runs).toEqual([])
-  expect(seen.logs).toEqual(['no handoff: the conversation is 12k tokens, under the 40k floor'])
+  expect(seen.logs).toEqual(['no pokes or handoff: the conversation is 12k tokens, under the 40k floor'])
 })
 
 test('the minTokens option moves the floor', { options: { ...NO_POKES.options, minTokens: 10_000 } }, async ($, on) => {
@@ -204,7 +210,7 @@ test('pokes 3 times, 50 minutes apart, then hands off', async ($, on) => {
   expect(seen.logs).toEqual(['poke 1/3: cache read 180k tokens'])
   await idle(clock, 100 * MIN)
   expect(seen.notes.length).toBe(3)
-  expect(seen.notes[2]).toBe('Idle 50m: handoff next.')
+  expect(seen.notes[2]).toBe('Idle 150m: handoff next.')
   expect(seen.runs).toEqual([])
   await idle(clock, 50 * MIN)
   expect(seen.runs).toEqual([{ command: 'mattpocock-skills:handoff', args: BRIEF }])
@@ -221,6 +227,14 @@ test('a user turn between pokes starts the count again', async ($, on) => {
   await idle(clock, 150 * MIN + 1)
   expect(seen.forks.length).toBe(5)
   expect(seen.runs).toEqual([])
+})
+
+test('the next turn takes back the poke notification', async ($, on) => {
+  const { clock, seen } = setup(on)
+  await turnDone($)
+  await idle(clock, 50 * MIN + 1)
+  await turnStart($)
+  expect(seen.cancels).toEqual(['idle-poke'])
 })
 
 test('a poke stores its time and count', async ($, on) => {
@@ -244,6 +258,27 @@ test('a stored value with no count resumes at the first poke', async ($, on) => 
   await idle(clock, 30 * MIN + 1)
   expect(seen.forks.length).toBe(1)
   expect(seen.runs).toEqual([])
+})
+
+test('a user back while a poke stores its count gets no notification and no fork', async ($, on) => {
+  let land = () => {}
+  const { clock, seen } = setup(on, { pokeWrite: new Promise<void>((resolve) => (land = resolve)) })
+  await turnDone($)
+  await idle(clock, 50 * MIN + 1)
+  await turnStart($)
+  land()
+  await clock.settle()
+  expect(seen.notes).toEqual([])
+  expect(seen.forks).toEqual([])
+  expect(seen.stored).toBeNull()
+})
+
+test('a poke that cannot store its count still notifies and keeps the cache warm', async ($, on) => {
+  const { clock, seen } = setup(on, { pokeWrite: 'fails' })
+  await turnDone($)
+  await idle(clock, 50 * MIN + 1)
+  expect(seen.notes).toEqual([FIRST_POKE])
+  expect(seen.forks).toEqual([KEEP_WARM_PROMPT])
 })
 
 test('a fork with no reply is logged and the pokes go on', async ($, on) => {

@@ -51,8 +51,9 @@ from that document instead of a big, cold context.
 - If the handoff turn asks for permission to write the file, it waits for you.
 - Each poke costs one cached read of the whole conversation (about 0.1 of the input price). With the
   defaults, a 200k-token session reads about 600k cached tokens before the handoff.
-- If the cache already expired, the keep-warm read writes it again at full price. A cache read near 0 in
-  the transcript line shows this.
+- The pokes assume a 1-hour cache TTL. If the cache already expired, the keep-warm read writes it again
+  as a cache write: 1.25x the input price on a 5-minute TTL, 2x on a 1-hour TTL. On a 5-minute TTL every
+  poke is such a write. A cache read near 0 in the transcript line shows this.
 
 ## Credits
 

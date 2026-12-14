@@ -38,7 +38,7 @@ Plugins enabled on claude.ai also load in Claude Code when you sign in with the 
 
 | Plugin | What it does |
 |---|---|
-| `sklavit-idle-handoff` | Runs `/mattpocock-skills:handoff` after an idle stretch, while the prompt cache is still warm. |
+| `sklavit-idle-handoff` | After idle stretches, keeps the cache warm, then runs `/mattpocock-skills:handoff`. |
 
 ## Upstream skills I use
 

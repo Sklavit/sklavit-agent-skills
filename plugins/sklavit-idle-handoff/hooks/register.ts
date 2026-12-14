@@ -83,7 +83,8 @@ async function remember($: EngineInterface, state: State, at: number) {
 async function restart($: EngineInterface, state: State, options: PluginOptions, armed: number, at: number) {
   if (armed !== state.generation) return
   schedule($, state, idleDelayMs(options), options)
-  await remember($, state, at)
+  // Unstored, the live timer still runs; only a reload loses the rest of this idle stretch.
+  await remember($, state, at).catch(() => {})
   // A turn.start that disarmed meanwhile may have cleared it before this write landed.
   if (armed !== state.generation) await forget($)
 }
@@ -112,9 +113,11 @@ async function poke($: EngineInterface, state: State, options: PluginOptions, ar
   state.pokes++
   // The next wait starts now, not when the replies come.
   await restart($, state, options, armed, await $.clock.now())
+  // A turn started meanwhile: the person is back.
+  if (armed !== state.generation) return
   const total = maxPokes(options)
   const left = total - state.pokes
-  const minutes = idleDelayMs(options) / 60_000
+  const minutes = (idleDelayMs(options) / 60_000) * state.pokes
   const next = left === 0 ? 'handoff next' : `${left} more poke(s) before handoff`
   const [, reply] = await Promise.all([
     notify($, state, 'Session going cold', `Idle ${minutes}m: ${next}.`),
@@ -138,7 +141,7 @@ async function onIdle($: EngineInterface, state: State, options: PluginOptions) 
       if (armed !== state.generation) return
       const conversation = conversationTokens(context) ?? 0
       if (conversation < floor) {
-        $.ui.log(`no handoff: the conversation is ${approx(conversation)} tokens, under the ${approx(floor)} floor`)
+        $.ui.log(`no pokes or handoff: the conversation is ${approx(conversation)} tokens, under the ${approx(floor)} floor`)
         return
       }
     }
@@ -192,6 +195,8 @@ export const register: Register = (on, options) => {
   on('turn.start', async ($, e, next) => {
     disarm(state)
     await forget($)
+    // A poke banner left up goes stale; the handoff turn takes back the last one too.
+    if (state.pokes > 0) await $.ui.cancelNotify('idle-poke').catch(() => {})
     return next(e)
   })
 
