@@ -1,6 +1,6 @@
 import type { CommandRunInput, On, SessionContextBreakdown, SessionMessage, TurnCompleteInput } from 'claude-code'
-import { expect, test } from 'claude-code/testing'
-import { addRecalls, cut, findIndex, joinPath, mentions, parseIndex, usedFromMessages } from '../hooks/register'
+import { type Engine, expect, test } from 'claude-code/testing'
+import { addRecalls, cut, EDITOR_ARGV, findIndex, joinPath, mentions, parseIndex, usedFromMessages } from '../hooks/register'
 
 const DIR = '/home/u/.claude/projects/p/memory'
 const FILES = ['scoping_report.md', 'testing.md']
@@ -92,8 +92,22 @@ test('Windows paths: the index is found and paths join with a backslash', () => 
 })
 
 /** Answers what the module asks of the engine; `fsFails` makes every file read reject. */
-function engine(on: On, { fsFails = false, index = '', messages = [] as SessionMessage[] } = {}) {
-  const seen = { opens: 0, state: new Map<string, unknown>() }
+function engine(
+  on: On,
+  { fsFails = false, index = '', messages = [] as SessionMessage[], terminal = true, version = 3 } = {},
+) {
+  const seen = { opens: 0, runs: [] as string[][], writes: [] as { path: string; text: string; ifVersion?: number }[] }
+  on('process.run', (_$, e) => {
+    if (!terminal) throw new Error('no terminal')
+    seen.runs.push([...e.argv])
+    return { value: { exitCode: 0, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+  })
+  on('fs.stat', () => ({ value: { kind: 'file', size: 1, mtimeMs: 0, isLink: false, version } }))
+  on('fs.write', (_$, e) => {
+    seen.writes.push({ path: e.path, text: e.text, ifVersion: e.ifVersion })
+    return { value: { isSet: e.ifVersion === version, version: version + 1 } }
+  })
+  on('ui.toast', () => ({ value: undefined }))
   on('command.register', () => ({ value: { command: 'memories' } }))
   on('ui.open', () => (seen.opens++, { value: { isPlaced: true } }))
   on('session.start', (_$, e) => ({ cwd: e.cwd }))
@@ -122,6 +136,18 @@ function engine(on: On, { fsFails = false, index = '', messages = [] as SessionM
 }
 
 const start = { cwd: '/w', surface: 'terminal' as const }
+
+const mountPane = ($: Engine) =>
+  $.ui.mount({
+    plugin: 'memory-pane',
+    component: 'Pane',
+    requestId: 'memory-pane',
+    surface: 'terminal',
+    props: {
+      title: 'Memories', isFocused: false, bodyColumns: 80, placement: 'dock',
+      scroll: { offset: 0, bodyRows: 40 }, view: {},
+    },
+  })
 
 test('the pane opens by itself once, and only in an interactive session', async ($, on) => {
   const seen = engine(on)
@@ -157,17 +183,36 @@ test('a file listed twice gets two rows that open apart, and counts once', async
     messages: [call('Read', { file_path: '/m/memory/t.md' })],
   })
   await $.command.run({ command: 'memories', args: '' } as CommandRunInput)
-  const ui = await $.ui.mount({
-    plugin: 'memory-pane',
-    component: 'Pane',
-    requestId: 'memory-pane',
-    surface: 'terminal',
-    props: { title: 'Memories', isFocused: false, bodyColumns: 80, placement: 'dock', scroll: { offset: 0, bodyRows: 40 }, view: {} },
-  })
+  const ui = await mountPane($)
   expect((await ui.find({ type: 'Text', text: /memories/ }))?.text).toContain('2 memories')
   expect((await ui.find({ type: 'Text', text: /used$/ }))?.text).toBe('1 used')
   await ui.press({ key: 'row:A#0' })
   expect(await ui.find({ type: 'Button', key: 'row:A#0', text: /▾/ })).toBeTruthy()
   expect(await ui.find({ type: 'Button', key: 'row:B#0', text: /▸/ })).toBeTruthy()
+  await ui.unmount()
+})
+
+const ONE = { index: '## A\n- [T](t.md) — one\n', messages: [call('Read', { file_path: '/m/memory/t.md' })] }
+
+test('edit opens the memory file in $EDITOR in the terminal', async ($, on) => {
+  const seen = engine(on, ONE)
+  await $.command.run({ command: 'memories', args: '' } as CommandRunInput)
+  const ui = await mountPane($)
+  await ui.press({ key: 'row:A#0' })
+  await ui.press({ key: 'edit:row:A#0' })
+  expect(seen.runs).toEqual([[...EDITOR_ARGV, '/m/memory/t.md']])
+  expect(await ui.find({ type: 'Input' })).toBeUndefined()
+  await ui.unmount()
+})
+
+test('with no terminal, edit opens the pane editor and saves at the version it read', async ($, on) => {
+  const seen = engine(on, { ...ONE, terminal: false })
+  await $.command.run({ command: 'memories', args: '' } as CommandRunInput)
+  const ui = await mountPane($)
+  await ui.press({ key: 'row:A#0' })
+  await ui.press({ key: 'edit:row:A#0' })
+  await ui.input({ key: 'input:row:A#0', text: 'new text' })
+  expect(seen.writes).toEqual([{ path: '/m/memory/t.md', text: 'new text', ifVersion: 3 }])
+  expect(await ui.find({ type: 'Input' })).toBeUndefined()
   await ui.unmount()
 })
