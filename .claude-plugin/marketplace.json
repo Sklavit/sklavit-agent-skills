@@ -59,7 +59,7 @@
     {
       "name": "sklavit-idle-handoff",
       "source": "./plugins/sklavit-idle-handoff",
-      "description": "After an idle stretch, while the prompt cache is still warm, runs /mattpocock-skills:handoff with a keep-list brief",
+      "description": "After an idle stretch, notifies and keeps the prompt cache warm up to N times, then runs /mattpocock-skills:handoff with a keep-list brief",
       "category": "engineering",
       "keywords": [
         "mod",

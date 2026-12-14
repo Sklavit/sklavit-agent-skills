@@ -110,6 +110,10 @@ code { font-family: var(--mono); font-size: .9em; }
         <p>Writes a handoff note so a new session picks up where this one stopped.</p>
         <div class="when"><b>Use when</b> context fills up or you pause for the day.</div>
         <div class="get"><span class="chip">Plugin</span><button class="copy" data-copy="/plugin install mattpocock-skills@claude-plugins-official">Copy install command</button></div></article>
+      <article class="ad experimental"><div class="cmd">Idle handoff</div><h3 class="tag">Walked away? It knocks, then hands off.</h3>
+        <p>Mod: after 50 idle minutes it pokes you (a notification, or <code>cmux notify</code> inside cmux) and keeps the prompt cache warm. After 3 pokes with no reply it runs <code>/mattpocock-skills:handoff</code> while the cache is still warm.</p>
+        <div class="when"><b>Use when</b> you leave long sessions open. Come back, <code>/clear</code> and continue from the note. Set <code>pokes</code>, <code>idleMinutes</code> and <code>minTokens</code> in the plugin options.</div>
+        <div class="get"><span class="chip exp">Early access</span><span class="chip">Plugin</span><a href="https://github.com/Sklavit/sklavit-agent-skills/tree/main/plugins/sklavit-idle-handoff">GitHub</a><button class="copy" data-copy="claude plugin marketplace add Sklavit/sklavit-agent-skills &amp;&amp; claude plugin install sklavit-idle-handoff@sklavit-agent-skills">Copy install command</button></div></article>
       <article class="ad"><div class="cmd">/copy</div><h3 class="tag">Grab the answer, skip the scrollback.</h3>
         <p>Copies Claude's last reply to your clipboard as clean Markdown. Paste it into Jira, Slack or a PR.</p>
         <div class="when"><b>Use when</b> a reply goes somewhere else.</div>
