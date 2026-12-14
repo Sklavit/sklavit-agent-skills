@@ -1,0 +1,12 @@
+{
+  "$schema": "https://anthropic.com/claude-code/plugin.schema.json",
+  "name": "memory-pane",
+  "version": "0.1.0",
+  "description": "Side pane that lists the memories loaded into the chat and highlights the ones used, with an all/used filter.",
+  "author": {
+    "name": "Sergii Nechuiviter",
+    "email": "snechuiviter@gmail.com"
+  },
+  "license": "MIT",
+  "types": "./types/index.d.ts"
+}
