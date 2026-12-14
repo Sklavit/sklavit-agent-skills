@@ -9,6 +9,8 @@ const T0 = Date.parse('2026-11-10T18:00:00')
 
 type Stored = { sessionId: string; at: number; pokes?: number } | null
 const NO_POKES = { options: { pokes: 0 } }
+const CMUX = { options: { notifyChannel: 'cmux' } }
+const OSASCRIPT = ['osascript', '-e', 'on run argv', '-e', 'display notification (item 1 of argv) with title (item 2 of argv)', '-e', 'end run']
 const FIRST_POKE = 'Idle 50m: 2 more poke(s) before handoff.'
 
 const row = (name: string, tokens: number, kind: ContextCategoryKind = 'used'): ContextCategory =>
@@ -33,6 +35,7 @@ function setup(
     forkAnswers = true,
     cmuxExit = undefined as number | undefined,
     hangs = '' as '' | 'cmux' | 'fork',
+    notifySent = true,
     pokeWrite = undefined as Promise<void> | 'fails' | undefined,
   } = {},
 ) {
@@ -42,7 +45,7 @@ function setup(
     logs: [] as string[],
     notes: [] as string[],
     forks: [] as string[],
-    cmux: [] as string[][],
+    procs: [] as string[][],
     cancels: [] as string[],
     usageReads: 0,
     stored,
@@ -54,12 +57,15 @@ function setup(
     return {}
   })
   on('ui.log', (_$, e) => (seen.logs.push(e.text), { value: undefined }))
-  on('ui.notify', (_$, e) => (seen.notes.push(e.text), { value: { isSent: true as const, channel: 'client' as const } }))
+  on('ui.notify', (_$, e) => {
+    seen.notes.push(e.text)
+    return { value: notifySent ? { isSent: true as const, channel: 'client' as const } : ({ isSent: false, reason: 'no-channel' } as never) }
+  })
   on('ui.cancelNotify', (_$, e) => (seen.cancels.push(e.key), { value: { isSent: true } }))
   mock.env(on, cmuxExit === undefined ? {} : { CMUX_BUNDLED_CLI_PATH: '/bin/cmux', CMUX_SURFACE_ID: 'S1' })
   const never = new Promise<never>(() => {})
   on('process.run', (_$, e) => {
-    seen.cmux.push([...e.argv])
+    seen.procs.push([...e.argv])
     if (hangs === 'cmux') return never
     return { value: { exitCode: cmuxExit ?? 1, stdout: '', stderr: '' } as never }
   })
@@ -298,21 +304,29 @@ test('a conversation under the floor gets no poke', async ($, on) => {
   expect(seen.notes).toEqual([])
 })
 
-test('inside cmux a poke notifies through cmux notify on this surface', async ($, on) => {
+test('by default a poke notifies through the notification channel, even inside cmux', async ($, on) => {
   const { clock, seen } = setup(on, { cmuxExit: 0 })
   await turnDone($)
   await idle(clock, 50 * MIN + 1)
-  expect(seen.cmux).toEqual([
+  expect(seen.notes).toEqual([FIRST_POKE])
+  expect(seen.procs).toEqual([])
+})
+
+test('inside cmux a poke notifies through cmux notify on this surface', CMUX, async ($, on) => {
+  const { clock, seen } = setup(on, { cmuxExit: 0 })
+  await turnDone($)
+  await idle(clock, 50 * MIN + 1)
+  expect(seen.procs).toEqual([
     ['/bin/cmux', 'notify', '--title', 'Session going cold', '--body', FIRST_POKE, '--surface', 'S1'],
   ])
   expect(seen.notes).toEqual([])
 })
 
-test('a failed cmux notify falls back to the notification channel', async ($, on) => {
+test('a failed cmux notify falls back to the notification channel', CMUX, async ($, on) => {
   const { clock, seen } = setup(on, { cmuxExit: 1 })
   await turnDone($)
   await idle(clock, 50 * MIN + 1)
-  expect(seen.cmux.length).toBe(1)
+  expect(seen.procs.length).toBe(1)
   expect(seen.notes).toEqual([FIRST_POKE])
 })
 
@@ -324,11 +338,26 @@ test('reads the conversation size once per idle stretch', async ($, on) => {
   expect(seen.usageReads).toBe(1)
 })
 
-test('a slow cmux notify does not hold back the keep-warm fork', async ($, on) => {
+test('when the notification channel sends nothing, osascript is the last resort', async ($, on) => {
+  const { clock, seen } = setup(on, { notifySent: false })
+  await turnDone($)
+  await idle(clock, 50 * MIN + 1)
+  expect(seen.procs).toEqual([[...OSASCRIPT, FIRST_POKE, 'Session going cold']])
+})
+
+test('the osascript channel shows a macOS banner', { options: { notifyChannel: 'osascript' } }, async ($, on) => {
+  const { clock, seen } = setup(on, { cmuxExit: 0 })
+  await turnDone($)
+  await idle(clock, 50 * MIN + 1)
+  expect(seen.procs).toEqual([[...OSASCRIPT, FIRST_POKE, 'Session going cold']])
+  expect(seen.notes).toEqual([])
+})
+
+test('a slow cmux notify does not hold back the keep-warm fork', CMUX, async ($, on) => {
   const { clock, seen } = setup(on, { cmuxExit: 0, hangs: 'cmux' })
   await turnDone($)
   await idle(clock, 50 * MIN + 1)
-  expect(seen.cmux.length).toBe(1)
+  expect(seen.procs.length).toBe(1)
   expect(seen.forks).toEqual([KEEP_WARM_PROMPT])
 })
 

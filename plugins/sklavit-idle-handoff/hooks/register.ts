@@ -89,23 +89,36 @@ async function restart($: EngineInterface, state: State, options: PluginOptions,
   if (armed !== state.generation) await forget($)
 }
 
+// A native macOS banner. The text goes in as arguments, never into the script.
+const OSASCRIPT = [
+  'osascript', '-e', 'on run argv', '-e', 'display notification (item 1 of argv) with title (item 2 of argv)', '-e', 'end run',
+]
+
+/** True when the command exits 0 within 5 seconds. */
+async function run($: EngineInterface, argv: string[]) {
+  const done = await $.process.run(argv, { timeoutMs: 5_000 }).catch(() => undefined)
+  return done?.exitCode === 0
+}
+
 /**
- * Inside cmux, `cmux notify` on this session's surface: a macOS banner plus the pane ring and sidebar
- * badge. Elsewhere, or when it fails, the person's own notification channel.
+ * The person's own notification channel. With `notifyChannel: 'cmux'`, first `cmux notify` on this
+ * session's surface: a macOS banner plus the pane ring and sidebar badge. A macOS banner through
+ * osascript when nothing else sent it, or first and only with `notifyChannel: 'osascript'`.
  */
-async function notify($: EngineInterface, state: State, title: string, body: string) {
-  if (state.cmux === undefined) {
+async function notify($: EngineInterface, state: State, options: PluginOptions, title: string, body: string) {
+  if (options.notifyChannel === 'cmux' && state.cmux === undefined) {
     const [cli, surface] = await Promise.all([$.env.get('CMUX_BUNDLED_CLI_PATH'), $.env.get('CMUX_SURFACE_ID')])
     state.cmux = cli && surface ? [cli, surface] : null
   }
-  if (state.cmux) {
+  if (options.notifyChannel === 'cmux' && state.cmux) {
     const [cli, surface] = state.cmux
-    const sent = await $.process
-      .run([cli, 'notify', '--title', title, '--body', body, '--surface', surface], { timeoutMs: 5_000 })
-      .catch(() => undefined)
-    if (sent?.exitCode === 0) return
+    if (await run($, [cli, 'notify', '--title', title, '--body', body, '--surface', surface])) return
   }
-  await $.ui.notify(body, { title, key: 'idle-poke' }).catch(() => {})
+  if (options.notifyChannel !== 'osascript') {
+    const sent = await $.ui.notify(body, { title, key: 'idle-poke' }).catch(() => undefined)
+    if (sent?.isSent) return
+  }
+  await run($, [...OSASCRIPT, body, title])
 }
 
 /** Notifies the person and re-reads the conversation through the cache, which renews its lifetime. */
@@ -120,7 +133,7 @@ async function poke($: EngineInterface, state: State, options: PluginOptions, ar
   const minutes = (idleDelayMs(options) / 60_000) * state.pokes
   const next = left === 0 ? 'handoff next' : `${left} more poke(s) before handoff`
   const [, reply] = await Promise.all([
-    notify($, state, 'Session going cold', `Idle ${minutes}m: ${next}.`),
+    notify($, state, options, 'Session going cold', `Idle ${minutes}m: ${next}.`),
     $.model.fork({ prompt: KEEP_WARM_PROMPT }).catch(() => undefined),
   ])
   $.ui.log(

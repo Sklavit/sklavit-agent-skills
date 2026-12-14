@@ -1,7 +1,7 @@
 {
   "$schema": "https://anthropic.com/claude-code/plugin.schema.json",
   "name": "sklavit-idle-handoff",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "After an idle stretch, notifies and keeps the prompt cache warm up to N times, then runs /mattpocock-skills:handoff with a keep-list brief.",
   "author": {
     "name": "Sergii Nechuiviter",
@@ -30,6 +30,14 @@
       "description": "Idle stretches that end in a notification and a keep-warm fork (one cached read of the conversation) before the handoff runs. 0 hands off at the first.",
       "default": 3,
       "min": 0
+    },
+    "notifyChannel": {
+      "type": "string",
+      "title": "Notification channel",
+      "description": "Where a poke notifies. \"client\" (default): your Claude Code notification channel. \"cmux\": cmux notify on this pane, then the client channel. \"osascript\": a macOS banner. A macOS banner is the last resort when the others send nothing.",
+      "required": false,
+      "default": "client",
+      "options": ["client", "cmux", "osascript"]
     }
   }
 }

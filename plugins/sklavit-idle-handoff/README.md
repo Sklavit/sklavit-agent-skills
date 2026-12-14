@@ -24,8 +24,11 @@ from that document instead of a big, cold context.
 - When the timer fires, it reads the conversation size (the Messages row of `/context`). Below
   `minTokens` it does nothing and writes a line to the transcript.
 - Until it has sent `pokes` pokes, each timer sends a poke and starts the timer again:
-  - A notification with the number of pokes left. Inside [cmux](https://cmux.dev) it runs `cmux notify` on
-    the session's surface. Elsewhere, or when that fails, it uses your Claude Code notification channel.
+  - A notification with the number of pokes left, on the `notifyChannel` channel:
+    - `client` (default): your Claude Code notification channel. Your next turn takes it back.
+    - `cmux`: `cmux notify` on the session's surface in [cmux](https://cmux.dev). Outside cmux, or when it
+      fails, the `client` channel.
+    - `osascript`: a macOS banner. It also runs when the other channels send nothing.
   - A keep-warm fork of the conversation (`$.model.fork`, no tools, no effort change). It reads the whole
     conversation from the cache, which renews the cache lifetime. The transcript shows the tokens read.
 - After the last poke, the next timer runs `/mattpocock-skills:handoff` with a brief as the argument.
@@ -43,6 +46,7 @@ from that document instead of a big, cold context.
 | `idleMinutes` | `50` | Minutes idle before each poke and before the handoff. |
 | `minTokens` | `40000` | Skip smaller conversations: no pokes, no handoff. System prompt and tools do not count. |
 | `pokes` | `3` | Pokes before the handoff. `0` runs the handoff at the first timer. |
+| `notifyChannel` | `client` | Where a poke notifies: `client`, `cmux` or `osascript`. |
 
 ## Limits
 
