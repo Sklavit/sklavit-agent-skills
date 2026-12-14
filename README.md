@@ -38,8 +38,8 @@ Plugins enabled on claude.ai also load in Claude Code when you sign in with the 
 
 | Plugin | What it does |
 |---|---|
-| `sklavit-idle-handoff` | Runs `/mattpocock-skills:handoff` after an idle stretch, while the prompt cache is still warm. |
 | `memory-pane` | Side pane: the memories loaded into the chat, the used ones highlighted, an all/used filter. |
+| `sklavit-idle-handoff` | After idle stretches, keeps the cache warm, then runs `/mattpocock-skills:handoff`. |
 
 ## Upstream skills I use
 
@@ -47,6 +47,7 @@ Listed in `marketplace.json` as links to the authors' repos (not copied), so the
 
 | Plugin | Author | Repo | Skills |
 |---|---|---|---|
+| `reflect-mod` | Bayram Annakov (MIT) | [bayramannakov/claude-reflect](https://github.com/BayramAnnakov/claude-reflect/tree/main/mod) (`mod/` folder) | Reflect mod: turns your corrections into CLAUDE.md rules. Claude Code only, early access |
 | `obsidian` | Steph Ango (MIT) | [kepano/obsidian-skills](https://github.com/kepano/obsidian-skills) | obsidian-markdown, obsidian-bases, obsidian-cli, json-canvas, defuddle |
 | `mattpocock-skills` | Matt Pocock (MIT) | [mattpocock/skills](https://github.com/mattpocock/skills) | grill-me, grill-with-docs, write-a-skill, and more |
 

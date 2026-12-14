@@ -59,7 +59,7 @@
     {
       "name": "sklavit-idle-handoff",
       "source": "./plugins/sklavit-idle-handoff",
-      "description": "After an idle stretch, while the prompt cache is still warm, runs /mattpocock-skills:handoff with a keep-list brief",
+      "description": "After an idle stretch, notifies and keeps the prompt cache warm up to N times, then runs /mattpocock-skills:handoff with a keep-list brief",
       "category": "engineering",
       "keywords": [
         "mod",
@@ -76,6 +76,22 @@
         "mod",
         "memory",
         "pane"
+        ]
+    },
+    {
+      "name": "reflect-mod",
+      "source": {
+        "source": "git-subdir",
+        "url": "bayramannakov/claude-reflect",
+        "path": "mod"
+      },
+      "description": "Upstream (Bayram Annakov, MIT), early access, Claude Code only: when you correct Claude, offers the fix as a one-line rule to save to CLAUDE.md.",
+      "category": "third-party",
+      "keywords": [
+        "claude-md",
+        "corrections",
+        "mod",
+        "upstream"
       ]
     },
     {
