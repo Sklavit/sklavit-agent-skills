@@ -46,6 +46,7 @@ Listed in `marketplace.json` as links to the authors' repos (not copied), so the
 
 | Plugin | Author | Repo | Skills |
 |---|---|---|---|
+| `reflect-mod` | Bayram Annakov (MIT) | [bayramannakov/claude-reflect](https://github.com/BayramAnnakov/claude-reflect/tree/main/mod) (`mod/` folder) | Reflect mod: turns your corrections into CLAUDE.md rules. Claude Code only, early access |
 | `obsidian` | Steph Ango (MIT) | [kepano/obsidian-skills](https://github.com/kepano/obsidian-skills) | obsidian-markdown, obsidian-bases, obsidian-cli, json-canvas, defuddle |
 | `mattpocock-skills` | Matt Pocock (MIT) | [mattpocock/skills](https://github.com/mattpocock/skills) | grill-me, grill-with-docs, write-a-skill, and more |
 
