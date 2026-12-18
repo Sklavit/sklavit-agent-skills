@@ -13,10 +13,8 @@ A Claude Code mod. It opens a side pane that lists the memories loaded into the 
   - `recalled`: an injected memory reminder names the file.
 - The filter button in the header toggles between used memories (the default) and all memories.
 - **Skills**: the skills the main thread loaded, by the Skill tool or typed as a slash command, in load order.
-  One line per skill: `name · source · ×count`. A skill loaded again counts again.
-  - After a compaction, the skills loaded before it show dim under a `before compaction` line.
-    A skill loaded again after it moves back to the list. A security plugin, such as `sec-default`, can keep
-    the compaction event from this mod; then the list does not change after a compaction.
+  One line per skill: `name · source · ×count`. A skill loaded again counts again. A forked skill and a
+  subagent's loads run in another context and are left out.
   - The last line shows the skill catalogue: how many skills the session lists, how many fit the
     listing budget, and the listing's tokens.
   - A resume brings the list back. `/clear` empties it.

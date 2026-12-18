@@ -1,7 +1,16 @@
 import { atom, read, update } from 'claude-code'
 import type { CommandInfo, Register, RenderChildren, SessionMessage } from 'claude-code'
 
-import type { EditState, LoadedFile, MemoryEntry, RecallState, SkillCatalogue, SkillRow, UsedMap } from '../types'
+import type {
+  EditState,
+  LoadedFile,
+  MemoryEntry,
+  RecallState,
+  SkillCatalogue,
+  SkillRow,
+  SkillState,
+  UsedMap,
+} from '../types'
 
 const PANE = 'memory-pane'
 const TITLE = 'Memories'
@@ -23,7 +32,9 @@ const autoOpened = atom({ plugin: 'memory-pane', key: 'autoOpened' } as const, f
 // The file open in the pane's own editor, where the terminal cannot be handed to $EDITOR.
 const editing = atom({ plugin: 'memory-pane', key: 'editing' } as const, null as EditState | null, { shape: 'ed1' })
 // Skills the main thread loaded, in load order. Kept with the transcript, so a resume brings it back.
-const skills = atom({ plugin: 'memory-pane', key: 'skills' } as const, [] as SkillRow[], { shape: 's1' })
+const skills = atom({ plugin: 'memory-pane', key: 'skills' } as const, { sessionId: '', rows: [] } as SkillState, {
+  shape: 's2',
+})
 const catalogue = atom({ plugin: 'memory-pane', key: 'catalogue' } as const, null as SkillCatalogue | null, {
   shape: 'c1',
 })
@@ -132,16 +143,23 @@ export const parseIndex = (text: string): MemoryEntry[] => {
 const formatTokens = (tokens: number) => (tokens < 1000 ? `${tokens}` : `${(tokens / 1000).toFixed(1)}k`)
 
 /**
- * The rows after one more load of a skill. A known skill counts again; a skill from before the last compaction
- * moves to the end and counts from 1.
+ * The skills after one more load in `sessionId`: a known skill counts again; a list from another session starts
+ * over.
  */
-export const addSkillLoad = (rows: readonly SkillRow[], load: Pick<SkillRow, 'name' | 'source'>): SkillRow[] => {
+export const addSkillLoad = (
+  state: SkillState,
+  sessionId: string,
+  load: Pick<SkillRow, 'name' | 'source'>,
+): SkillState => {
+  const rows = state.sessionId === sessionId ? state.rows : []
   const old = rows.find(row => row.name === load.name)
-  if (old && !old.beforeCompaction) return rows.map(row => (row === old ? { ...old, count: old.count + 1 } : row))
-  return [...rows.filter(row => row !== old), { ...load, count: 1, beforeCompaction: false }]
+  return {
+    sessionId,
+    rows: old
+      ? rows.map(row => (row === old ? { ...old, count: old.count + 1 } : row))
+      : [...rows, { ...load, count: 1 }],
+  }
 }
-
-export const markCompacted = (rows: readonly SkillRow[]) => rows.map(row => ({ ...row, beforeCompaction: true }))
 
 /**
  * Records a load of `name`, its source read from the command list. A typed built-in command loads no skill; a
@@ -151,7 +169,8 @@ const recordSkill = async ($: any, name: string, isTyped: boolean) => {
   const command = (await $.command.list()).find((one: CommandInfo) => one.name === name)
   if (isTyped && (!command || command.source === 'builtin')) return
   const load = { name, source: command?.plugin ?? command?.source ?? 'skill' }
-  await update($, skills, rows => addSkillLoad(rows, load), { lasts: 'transcript' })
+  const sessionId = await $.session.id()
+  await update($, skills, state => addSkillLoad(state, sessionId, load), { lasts: 'transcript' })
 }
 
 // Only the newest refresh writes: an older one that ends later would put back a stale state.
@@ -264,10 +283,12 @@ export const register: Register = on => {
   })
 
   // A plugin above may keep `skill.prompt` from this mod, so a load is read from what asked for it. A subagent's
-  // Skill call (it carries an agentId) loads into the subagent's context, not the main one.
+  // Skill call (it carries an agentId) and a forked skill load into another context, not the main one. The result
+  // names the skill as the engine resolved it, as a typed command does.
   on('tool.call', { tool: 'Skill' }, async ($, e, next) => {
     const result = await next(e)
-    if (e.agentId === undefined && result.deny === undefined && !result.isError) await recordSkill($, e.skill, false)
+    if (e.agentId !== undefined || result.deny !== undefined || result.isError) return result
+    if (result.result?.status !== 'forked') await recordSkill($, result.result?.commandName ?? e.skill, false)
     return result
   })
 
@@ -276,16 +297,6 @@ export const register: Register = on => {
   on('command.run', async ($, e, next) => {
     const result = await next(e)
     if (!result.isTextDisplayOnly) await recordSkill($, e.command, true)
-    return result
-  })
-
-  // Greys the skills loaded before a compaction of the main thread. A security plugin above can keep this event
-  // from this mod; then nothing greys.
-  on('session.compact', async ($, e, next) => {
-    const result = await next(e)
-    if (e.agentId === undefined && e.trigger !== 'precompute' && result.skip === undefined) {
-      await update($, skills, markCompacted, { lasts: 'transcript' })
-    }
     return result
   })
 
@@ -419,25 +430,15 @@ export const register: Register = on => {
       }
     }
 
-    const skillList = await read($, skills)
+    const skillState = await read($, skills)
+    const skillList = skillState.sessionId === (await $.session.id()) ? skillState.rows : []
     const listing = await read($, catalogue)
-    const inContext = skillList.filter(row => !row.beforeCompaction)
-    const compacted = skillList.filter(row => row.beforeCompaction)
-    const skillLine = (row: SkillRow) => cut(`  ${row.name} · ${row.source} · ×${row.count}`, width)
     const skillsFolded = open.has('fold:__skills')
-    rows.push(
-      fold(
-        'fold:__skills',
-        `Skills (${inContext.length}${compacted.length ? `, ${compacted.length} before compaction` : ''})`,
-        skillsFolded,
-      ),
-    )
+    rows.push(fold('fold:__skills', `Skills (${skillList.length})`, skillsFolded))
     if (!skillsFolded) {
       if (skillList.length === 0) rows.push(<Text dimColor>  No skills loaded in this session.</Text>)
-      for (const row of inContext) rows.push(<Text>{skillLine(row)}</Text>)
-      if (compacted.length > 0) {
-        rows.push(<Text dimColor>{cut('  ── before compaction ──', width)}</Text>)
-        for (const row of compacted) rows.push(<Text dimColor>{skillLine(row)}</Text>)
+      for (const row of skillList) {
+        rows.push(<Text>{cut(`  ${row.name} · ${row.source} · ×${row.count}`, width)}</Text>)
       }
       if (listing) {
         rows.push(

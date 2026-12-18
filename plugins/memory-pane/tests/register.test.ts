@@ -1,4 +1,4 @@
-import type { CommandRunInput, On, SessionCompactInput, SessionContextBreakdown, SessionMessage, TurnCompleteInput } from 'claude-code'
+import type { CommandRunInput, On, SessionContextBreakdown, SessionMessage, TurnCompleteInput } from 'claude-code'
 import { type Engine, expect, test } from 'claude-code/testing'
 import {
   addRecalls,
@@ -7,7 +7,6 @@ import {
   EDITOR_ARGV,
   findIndex,
   joinPath,
-  markCompacted,
   mentions,
   parseIndex,
   usedFromMessages,
@@ -240,25 +239,31 @@ test('with no terminal, edit opens the pane editor and saves at the version it r
 const COMMIT = { name: 'commit', source: 'git' }
 const REVIEW = { name: 'review', source: 'user' }
 
+const S1 = { sessionId: 's1', rows: [] }
+
 test('a skill loaded twice is one row that counts both loads', () => {
-  expect(addSkillLoad(addSkillLoad([], COMMIT), COMMIT)).toEqual([
-    { name: 'commit', source: 'git', count: 2, beforeCompaction: false },
-  ])
+  expect(addSkillLoad(addSkillLoad(S1, 's1', COMMIT), 's1', COMMIT)).toEqual({
+    sessionId: 's1',
+    rows: [{ name: 'commit', source: 'git', count: 2 }],
+  })
 })
 
-test('a skill loaded again after compaction starts over at the end', () => {
-  const rows = markCompacted(addSkillLoad(addSkillLoad([], COMMIT), REVIEW))
-  expect(addSkillLoad(rows, COMMIT)).toEqual([
-    { ...REVIEW, count: 1, beforeCompaction: true },
-    { ...COMMIT, count: 1, beforeCompaction: false },
-  ])
+test('a load in another session starts the list over', () => {
+  const state = addSkillLoad(addSkillLoad(S1, 's1', COMMIT), 's1', REVIEW)
+  expect(addSkillLoad(state, 's2', REVIEW)).toEqual({ sessionId: 's2', rows: [{ ...REVIEW, count: 1 }] })
 })
 
-/** Answers the Skill tool as a session does; `deny` refuses every call. */
+/**
+ * Answers the Skill tool as a session does: the result names the listed command (a leading `/` and a plugin
+ * prefix resolved), and `fork` runs in a forked agent; `deny` refuses every call.
+ */
 function skillTool(on: On, { deny = false } = {}) {
-  on('tool.call', { tool: 'Skill' }, (_$, e) =>
-    (deny ? { deny: 'no' } : { result: { success: true, commandName: e.skill } }) as never,
-  )
+  on('tool.call', { tool: 'Skill' }, (_$, e) => {
+    if (deny) return { deny: 'no' } as never
+    const commandName = e.skill.replace(/^\//, '').replace(/^git:/, '')
+    if (commandName !== 'fork') return { result: { success: true, commandName } } as never
+    return { result: { success: true, commandName, status: 'forked', agentId: 'f1', result: '' } } as never
+  })
   on('command.run', () => ({ text: '' }))
 }
 
@@ -312,24 +317,17 @@ test('a command typed into the context counts; a built-in or display-only one do
   expect(texts).toContain('  review · user · ×1')
 })
 
-test('after compaction the skills loaded before it are greyed under a divider', async ($, on) => {
+test('a Skill call counts under the name the engine resolved; a forked skill is left out', async ($, on) => {
   engine(on)
   skillTool(on)
-  on('session.compact', () => ({ messages: [say('summary')] }))
-  const compact = (more: Pick<SessionCompactInput, 'trigger' | 'agentId'>) => $.session.compact({ messages: [say('x')], ...more } as SessionCompactInput)
   await $.command.run({ command: 'memories', args: '' } as CommandRunInput)
-  await $.tool.call({ tool: 'Skill', skill: 'commit' })
-  await compact({ trigger: 'precompute' })
-  await compact({ trigger: 'auto', agentId: 'a1' })
-  expect(await skillTexts($)).toContain('▾ Skills (1)')
-  await compact({ trigger: 'manual' })
-  await $.tool.call({ tool: 'Skill', skill: 'review' })
-  const ui = await mountPane($)
-  expect((await ui.find({ type: 'Text', text: /^▾ Skills/ }))?.text).toBe('▾ Skills (1, 1 before compaction)')
-  expect(await ui.find({ type: 'Text', text: /before compaction ──/ })).toBeTruthy()
-  expect((await ui.find({ type: 'Text', text: /commit ·/ }))?.props.dimColor).toBe(true)
-  expect((await ui.find({ type: 'Text', text: /review ·/ }))?.props.dimColor).toBeFalsy()
-  await ui.unmount()
+  await $.command.run({ command: 'commit', args: '' } as CommandRunInput)
+  await $.tool.call({ tool: 'Skill', skill: 'git:commit' })
+  await $.tool.call({ tool: 'Skill', skill: '/commit' })
+  await $.tool.call({ tool: 'Skill', skill: 'fork' })
+  const texts = await skillTexts($)
+  expect(texts).toContain('▾ Skills (1)')
+  expect(texts).toContain('  commit · git · ×3')
 })
 
 test('with no skill loaded the pane says so and shows the catalogue', async ($, on) => {
