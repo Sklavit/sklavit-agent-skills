@@ -23,9 +23,9 @@ const autoOpened = atom({ plugin: 'memory-pane', key: 'autoOpened' } as const, f
 // The file open in the pane's own editor, where the terminal cannot be handed to $EDITOR.
 const editing = atom({ plugin: 'memory-pane', key: 'editing' } as const, null as EditState | null, { shape: 'ed1' })
 // Skills the main thread loaded, in load order. Kept with the transcript, so a resume brings it back.
-const skills = atom({ plugin: 'memory-pane', key: 'skills' } as const, [] as SkillRow[], { shape: 's3' })
+const skills = atom({ plugin: 'memory-pane', key: 'skills' } as const, [] as SkillRow[], { shape: 's1' })
 const catalogue = atom({ plugin: 'memory-pane', key: 'catalogue' } as const, null as SkillCatalogue | null, {
-  shape: 'c3',
+  shape: 'c1',
 })
 
 const EDIT_TOOLS = new Set(['Write', 'Edit', 'MultiEdit'])
@@ -129,11 +129,11 @@ export const parseIndex = (text: string): MemoryEntry[] => {
   return out
 }
 
-export const formatTokens = (tokens: number) => (tokens < 1000 ? `${tokens}` : `${(tokens / 1000).toFixed(1)}k`)
+const formatTokens = (tokens: number) => (tokens < 1000 ? `${tokens}` : `${(tokens / 1000).toFixed(1)}k`)
 
 /**
  * The rows after one more load of a skill. A known skill counts again; a skill from before the last compaction
- * starts over at the end, as its old text may be gone from the context.
+ * moves to the end and counts from 1.
  */
 export const addSkillLoad = (rows: readonly SkillRow[], load: Pick<SkillRow, 'name' | 'source'>): SkillRow[] => {
   const old = rows.find(row => row.name === load.name)
