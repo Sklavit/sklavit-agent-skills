@@ -1,7 +1,16 @@
 import { atom, read, update } from 'claude-code'
-import type { Register, RenderChildren, SessionMessage } from 'claude-code'
+import type { CommandInfo, Register, RenderChildren, SessionMessage } from 'claude-code'
 
-import type { EditState, LoadedFile, MemoryEntry, RecallState, UsedMap } from '../types'
+import type {
+  EditState,
+  LoadedFile,
+  MemoryEntry,
+  RecallState,
+  SkillCatalogue,
+  SkillRow,
+  SkillState,
+  UsedMap,
+} from '../types'
 
 const PANE = 'memory-pane'
 const TITLE = 'Memories'
@@ -22,6 +31,13 @@ const showAll = atom({ plugin: 'memory-pane', key: 'showAll' } as const, false, 
 const autoOpened = atom({ plugin: 'memory-pane', key: 'autoOpened' } as const, false, { shape: 'o1' })
 // The file open in the pane's own editor, where the terminal cannot be handed to $EDITOR.
 const editing = atom({ plugin: 'memory-pane', key: 'editing' } as const, null as EditState | null, { shape: 'ed1' })
+// Skills the main thread loaded, in load order. Kept with the transcript, so a resume brings it back.
+const skills = atom({ plugin: 'memory-pane', key: 'skills' } as const, { sessionId: '', rows: [] } as SkillState, {
+  shape: 's2',
+})
+const catalogue = atom({ plugin: 'memory-pane', key: 'catalogue' } as const, null as SkillCatalogue | null, {
+  shape: 'c1',
+})
 
 const EDIT_TOOLS = new Set(['Write', 'Edit', 'MultiEdit'])
 // An attachment naming more files than this is an index listing, not a recall.
@@ -124,6 +140,39 @@ export const parseIndex = (text: string): MemoryEntry[] => {
   return out
 }
 
+const formatTokens = (tokens: number) => (tokens < 1000 ? `${tokens}` : `${(tokens / 1000).toFixed(1)}k`)
+
+/**
+ * The skills after one more load in `sessionId`: a known skill counts again; a list from another session starts
+ * over.
+ */
+export const addSkillLoad = (
+  state: SkillState,
+  sessionId: string,
+  load: Pick<SkillRow, 'name' | 'source'>,
+): SkillState => {
+  const rows = state.sessionId === sessionId ? state.rows : []
+  const old = rows.find(row => row.name === load.name)
+  return {
+    sessionId,
+    rows: old
+      ? rows.map(row => (row === old ? { ...old, count: old.count + 1 } : row))
+      : [...rows, { ...load, count: 1 }],
+  }
+}
+
+/**
+ * Records a load of `name`, its source read from the command list. A typed built-in command loads no skill; a
+ * Skill call always loads one, listed or not.
+ */
+const recordSkill = async ($: any, name: string, isTyped: boolean) => {
+  const command = (await $.command.list()).find((one: CommandInfo) => one.name === name)
+  if (isTyped && (!command || command.source === 'builtin')) return
+  const load = { name, source: command?.plugin ?? command?.source ?? 'skill' }
+  const sessionId = await $.session.id()
+  await update($, skills, state => addSkillLoad(state, sessionId, load), { lasts: 'transcript' })
+}
+
 // Only the newest refresh writes: an older one that ends later would put back a stale state.
 let generation = 0
 
@@ -138,6 +187,10 @@ const refresh = async ($: any) => {
   }))
   if (isStale()) return
   await update($, loaded, () => files)
+  const listing = usage.context.breakdown?.skills
+  await update($, catalogue, () =>
+    listing ? { total: listing.totalSkills, included: listing.includedSkills, tokens: listing.tokens } : null,
+  )
   const index = findIndex(files)
   if (!index) return
   const dir = dirname(index.path)
@@ -168,7 +221,9 @@ const edit = async ($: any, path: string) => {
   try {
     ;({ exitCode } = await $.process.run([...EDITOR_ARGV, path], { terminal: true }))
   } catch {
-    const [text, stat] = await Promise.all([$.fs.read(path), $.fs.stat(path)])
+    // Stat before reading: a write between the two then leaves the version older than the text, and save refuses.
+    const stat = await $.fs.stat(path)
+    const text = await $.fs.read(path)
     await update($, editing, () => ({ path, text, version: stat.version }))
     return
   }
@@ -226,6 +281,24 @@ export const register: Register = on => {
       const sessionId = await $.session.id()
       await update($, recalled, state => addRecalls(state, sessionId, hits))
     }
+    return result
+  })
+
+  // A plugin above may keep `skill.prompt` from this mod, so a load is read from what asked for it. A subagent's
+  // Skill call (it carries an agentId) and a forked skill load into another context, not the main one. The result
+  // names the skill as the engine resolved it, as a typed command does.
+  on('tool.call', { tool: 'Skill' }, async ($, e, next) => {
+    const result = await next(e)
+    if (e.agentId !== undefined || result.deny !== undefined || result.isError) return result
+    if (result.result?.status !== 'forked') await recordSkill($, result.result?.commandName ?? e.skill, false)
+    return result
+  })
+
+  // A skill the person types as a slash command. The skill listing leaves out a skill only a person may run, so
+  // any command that puts its answer into the context counts; a display-only answer reaches no context.
+  on('command.run', async ($, e, next) => {
+    const result = await next(e)
+    if (!result.isTextDisplayOnly) await recordSkill($, e.command, true)
     return result
   })
 
@@ -356,6 +429,28 @@ export const register: Register = on => {
             </Box>,
           )
         }
+      }
+    }
+
+    const skillState = await read($, skills)
+    const skillList = skillState.sessionId === (await $.session.id()) ? skillState.rows : []
+    const listing = await read($, catalogue)
+    const skillsFolded = open.has('fold:__skills')
+    rows.push(fold('fold:__skills', `Skills (${skillList.length})`, skillsFolded))
+    if (!skillsFolded) {
+      if (skillList.length === 0) rows.push(<Text dimColor>  No skills loaded in this session.</Text>)
+      for (const row of skillList) {
+        rows.push(<Text>{cut(`  ${row.name} · ${row.source} · ×${row.count}`, width)}</Text>)
+      }
+      if (listing) {
+        rows.push(
+          <Text dimColor>
+            {cut(
+              `  catalogue: ${listing.total} skills, ${listing.included} in budget, ~${formatTokens(listing.tokens)}`,
+              width,
+            )}
+          </Text>,
+        )
       }
     }
 

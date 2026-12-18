@@ -12,6 +12,12 @@ A Claude Code mod. It opens a side pane that lists the memories loaded into the 
   - `cited`: a Claude reply names the memory file.
   - `recalled`: an injected memory reminder names the file.
 - The filter button in the header toggles between used memories (the default) and all memories.
+- **Skills**: the skills the main thread loaded, by the Skill tool or typed as a slash command, in load order.
+  One line per skill: `name · source · ×count`. A skill loaded again counts again. A forked skill and a
+  subagent's loads run in another context and are left out.
+  - The last line shows the skill catalogue: how many skills the session lists, how many fit the
+    listing budget, and the listing's tokens.
+  - A resume brings the list back. `/clear` empties it.
 
 ## Use
 
@@ -21,6 +27,11 @@ The pane opens when a session starts. `/memories` opens it again. `↻` reads ev
 
 - "Used" means the memory file came into the chat. The mod cannot see if Claude followed the memory.
 - Another plugin that handles `prompt.attachment` before this one can stop the `recalled` tag.
+- The Skills section shows no tokens. A plugin above this one can keep the skill's text from mods, so the mod
+  reads a load from the Skill call or the slash command, not from the text.
+- A skill that a subagent loads, or that an agent definition preloads with `skills:`, is not listed.
+- A typed slash command counts when it is not built in and its answer goes into the context. So a plugin's
+  prompt command counts too, and a typed built-in skill does not.
 
 ## Install
 

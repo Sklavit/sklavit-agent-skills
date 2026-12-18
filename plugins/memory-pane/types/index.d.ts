@@ -8,6 +8,12 @@ export type UsedMap = Record<string, string[]>
 export type RecallState = { sessionId: string; map: UsedMap }
 /** A file open in the pane's own editor: its text and the version it was read at. */
 export type EditState = { path: string; text: string; version?: number }
+/** A skill the main thread loaded: where it comes from, and how many times. */
+export type SkillRow = { name: string; source: string; count: number }
+/** The skills one session loaded; rows from another session are not shown. */
+export type SkillState = { sessionId: string; rows: SkillRow[] }
+/** The skill listing the context carries for the model. */
+export type SkillCatalogue = { total: number; included: number; tokens: number }
 
 declare module 'claude-code' {
   interface PluginState {
@@ -21,6 +27,8 @@ declare module 'claude-code' {
       showAll: Shaped<boolean>
       autoOpened: Shaped<boolean>
       editing: Shaped<EditState | null>
+      skills: Shaped<SkillState>
+      catalogue: Shaped<SkillCatalogue | null>
     }
   }
 }
