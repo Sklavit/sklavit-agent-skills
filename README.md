@@ -40,6 +40,7 @@ Plugins enabled on claude.ai also load in Claude Code when you sign in with the 
 |---|---|
 | `memory-pane` | Side pane: the memories loaded into the chat, the used ones highlighted, an all/used filter, and the skills loaded. |
 | `sklavit-idle-handoff` | After idle stretches, keeps the cache warm, then runs `/mattpocock-skills:handoff`. |
+| `skill-suggest` | At Enter, ranks the top 3 skills for your prompt with percentages calibrated on your own choices; a likely pick refills the prompt as `/skill <prompt>`. |
 
 ## Upstream skills I use
 
