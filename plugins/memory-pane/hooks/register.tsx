@@ -221,7 +221,9 @@ const edit = async ($: any, path: string) => {
   try {
     ;({ exitCode } = await $.process.run([...EDITOR_ARGV, path], { terminal: true }))
   } catch {
-    const [text, stat] = await Promise.all([$.fs.read(path), $.fs.stat(path)])
+    // Stat before reading: a write between the two then leaves the version older than the text, and save refuses.
+    const stat = await $.fs.stat(path)
+    const text = await $.fs.read(path)
     await update($, editing, () => ({ path, text, version: stat.version }))
     return
   }
