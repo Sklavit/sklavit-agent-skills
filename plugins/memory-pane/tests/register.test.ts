@@ -1,6 +1,17 @@
-import type { CommandRunInput, On, SessionContextBreakdown, SessionMessage, TurnCompleteInput } from 'claude-code'
+import type { CommandRunInput, On, SessionCompactInput, SessionContextBreakdown, SessionMessage, TurnCompleteInput } from 'claude-code'
 import { type Engine, expect, test } from 'claude-code/testing'
-import { addRecalls, cut, EDITOR_ARGV, findIndex, joinPath, mentions, parseIndex, usedFromMessages } from '../hooks/register'
+import {
+  addRecalls,
+  addSkillLoad,
+  cut,
+  EDITOR_ARGV,
+  findIndex,
+  joinPath,
+  markCompacted,
+  mentions,
+  parseIndex,
+  usedFromMessages,
+} from '../hooks/register'
 
 const DIR = '/home/u/.claude/projects/p/memory'
 const FILES = ['scoping_report.md', 'testing.md']
@@ -109,6 +120,14 @@ function engine(
   })
   on('ui.toast', () => ({ value: undefined }))
   on('command.register', () => ({ value: { command: 'memories' } }))
+  on('command.list', () => ({
+    value: [
+      { name: 'commit', description: '', source: 'plugin', plugin: 'git' },
+      { name: 'review', description: '', source: 'user' },
+      { name: 'help', description: '', source: 'builtin' },
+      { name: 'memories', description: '', source: 'plugin', plugin: 'memory-pane' },
+    ],
+  }))
   on('ui.open', () => (seen.opens++, { value: { isPlaced: true } }))
   on('session.start', (_$, e) => ({ cwd: e.cwd }))
   on('session.id', () => ({ value: 's1' }))
@@ -123,6 +142,7 @@ function engine(
           categories: [], totalTokens: 0, maxTokens: 1, rawMaxTokens: 1, autocompactSource: 'model-default',
           percentage: 0, gridRows: [], model: 'test', mcpTools: [], agents: [], isAutoCompactEnabled: true,
           apiUsage: null, memoryFiles: [{ path: '/m/memory/MEMORY.md', type: 'AutoMem', tokens: 1 }],
+          skills: { totalSkills: 62, includedSkills: 60, tokens: 4100, skillFrontmatter: [] },
         } satisfies SessionContextBreakdown,
       },
       rateLimits: [],
@@ -215,4 +235,108 @@ test('with no terminal, edit opens the pane editor and saves at the version it r
   expect(seen.writes).toEqual([{ path: '/m/memory/t.md', text: 'new text', ifVersion: 3 }])
   expect(await ui.find({ type: 'Input' })).toBeUndefined()
   await ui.unmount()
+})
+
+const COMMIT = { name: 'commit', source: 'git' }
+const REVIEW = { name: 'review', source: 'user' }
+
+test('a skill loaded twice is one row that counts both loads', () => {
+  expect(addSkillLoad(addSkillLoad([], COMMIT), COMMIT)).toEqual([
+    { name: 'commit', source: 'git', count: 2, beforeCompaction: false },
+  ])
+})
+
+test('a skill loaded again after compaction starts over at the end', () => {
+  const rows = markCompacted(addSkillLoad(addSkillLoad([], COMMIT), REVIEW))
+  expect(addSkillLoad(rows, COMMIT)).toEqual([
+    { ...REVIEW, count: 1, beforeCompaction: true },
+    { ...COMMIT, count: 1, beforeCompaction: false },
+  ])
+})
+
+/** Answers the Skill tool as a session does; `deny` refuses every call. */
+function skillTool(on: On, { deny = false } = {}) {
+  on('tool.call', { tool: 'Skill' }, (_$, e) =>
+    (deny ? { deny: 'no' } : { result: { success: true, commandName: e.skill } }) as never,
+  )
+  on('command.run', () => ({ text: '' }))
+}
+
+const skillTexts = async ($: Engine) => {
+  const ui = await mountPane($)
+  const texts = (await ui.findAll({ type: 'Text' })).map(node => node.text)
+  await ui.unmount()
+  return texts
+}
+
+test("the pane lists the skills the main thread loads, not a subagent's", async ($, on) => {
+  engine(on)
+  skillTool(on)
+  await $.command.run({ command: 'memories', args: '' } as CommandRunInput)
+  await $.tool.call({ tool: 'Skill', skill: 'review', agentId: 'a1' })
+  await $.tool.call({ tool: 'Skill', skill: 'commit' })
+  await $.tool.call({ tool: 'Skill', skill: 'commit' })
+  const texts = await skillTexts($)
+  expect(texts).toContain('▾ Skills (1)')
+  expect(texts).toContain('  commit · git · ×2')
+  expect(texts.some(text => text?.includes('review'))).toBe(false)
+})
+
+test('a Skill call records a built-in or unlisted skill too', async ($, on) => {
+  engine(on)
+  skillTool(on)
+  await $.command.run({ command: 'memories', args: '' } as CommandRunInput)
+  await $.tool.call({ tool: 'Skill', skill: 'help' })
+  await $.tool.call({ tool: 'Skill', skill: 'hidden' })
+  const texts = await skillTexts($)
+  expect(texts).toContain('  help · builtin · ×1')
+  expect(texts).toContain('  hidden · skill · ×1')
+})
+
+test('a refused Skill call loads nothing', async ($, on) => {
+  engine(on)
+  skillTool(on, { deny: true })
+  await $.command.run({ command: 'memories', args: '' } as CommandRunInput)
+  await $.tool.call({ tool: 'Skill', skill: 'commit' })
+  expect(await skillTexts($)).toContain('▾ Skills (0)')
+})
+
+test('a command typed into the context counts; a built-in or display-only one does not', async ($, on) => {
+  engine(on)
+  skillTool(on)
+  await $.command.run({ command: 'memories', args: '' } as CommandRunInput)
+  await $.command.run({ command: 'review', args: '' } as CommandRunInput)
+  await $.command.run({ command: 'help', args: '' } as CommandRunInput)
+  const texts = await skillTexts($)
+  expect(texts).toContain('▾ Skills (1)')
+  expect(texts).toContain('  review · user · ×1')
+})
+
+test('after compaction the skills loaded before it are greyed under a divider', async ($, on) => {
+  engine(on)
+  skillTool(on)
+  on('session.compact', () => ({ messages: [say('summary')] }))
+  const compact = (more: Pick<SessionCompactInput, 'trigger' | 'agentId'>) => $.session.compact({ messages: [say('x')], ...more } as SessionCompactInput)
+  await $.command.run({ command: 'memories', args: '' } as CommandRunInput)
+  await $.tool.call({ tool: 'Skill', skill: 'commit' })
+  await compact({ trigger: 'precompute' })
+  await compact({ trigger: 'auto', agentId: 'a1' })
+  expect(await skillTexts($)).toContain('▾ Skills (1)')
+  await compact({ trigger: 'manual' })
+  await $.tool.call({ tool: 'Skill', skill: 'review' })
+  const ui = await mountPane($)
+  expect((await ui.find({ type: 'Text', text: /^▾ Skills/ }))?.text).toBe('▾ Skills (1, 1 before compaction)')
+  expect(await ui.find({ type: 'Text', text: /before compaction ──/ })).toBeTruthy()
+  expect((await ui.find({ type: 'Text', text: /commit ·/ }))?.props.dimColor).toBe(true)
+  expect((await ui.find({ type: 'Text', text: /review ·/ }))?.props.dimColor).toBeFalsy()
+  await ui.unmount()
+})
+
+test('with no skill loaded the pane says so and shows the catalogue', async ($, on) => {
+  engine(on)
+  await $.command.run({ command: 'memories', args: '' } as CommandRunInput)
+  const texts = await skillTexts($)
+  expect(texts).toContain('▾ Skills (0)')
+  expect(texts).toContain('  No skills loaded in this session.')
+  expect(texts).toContain('  catalogue: 62 skills, 60 in budget, ~4.1k')
 })

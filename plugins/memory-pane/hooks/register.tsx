@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
-import type { Register, RenderChildren, SessionMessage } from 'claude-code'
+import type { CommandInfo, Register, RenderChildren, SessionMessage } from 'claude-code'
 
-import type { EditState, LoadedFile, MemoryEntry, RecallState, UsedMap } from '../types'
+import type { EditState, LoadedFile, MemoryEntry, RecallState, SkillCatalogue, SkillRow, UsedMap } from '../types'
 
 const PANE = 'memory-pane'
 const TITLE = 'Memories'
@@ -22,6 +22,11 @@ const showAll = atom({ plugin: 'memory-pane', key: 'showAll' } as const, false, 
 const autoOpened = atom({ plugin: 'memory-pane', key: 'autoOpened' } as const, false, { shape: 'o1' })
 // The file open in the pane's own editor, where the terminal cannot be handed to $EDITOR.
 const editing = atom({ plugin: 'memory-pane', key: 'editing' } as const, null as EditState | null, { shape: 'ed1' })
+// Skills the main thread loaded, in load order. Kept with the transcript, so a resume brings it back.
+const skills = atom({ plugin: 'memory-pane', key: 'skills' } as const, [] as SkillRow[], { shape: 's3' })
+const catalogue = atom({ plugin: 'memory-pane', key: 'catalogue' } as const, null as SkillCatalogue | null, {
+  shape: 'c3',
+})
 
 const EDIT_TOOLS = new Set(['Write', 'Edit', 'MultiEdit'])
 // An attachment naming more files than this is an index listing, not a recall.
@@ -124,6 +129,31 @@ export const parseIndex = (text: string): MemoryEntry[] => {
   return out
 }
 
+export const formatTokens = (tokens: number) => (tokens < 1000 ? `${tokens}` : `${(tokens / 1000).toFixed(1)}k`)
+
+/**
+ * The rows after one more load of a skill. A known skill counts again; a skill from before the last compaction
+ * starts over at the end, as its old text may be gone from the context.
+ */
+export const addSkillLoad = (rows: readonly SkillRow[], load: Pick<SkillRow, 'name' | 'source'>): SkillRow[] => {
+  const old = rows.find(row => row.name === load.name)
+  if (old && !old.beforeCompaction) return rows.map(row => (row === old ? { ...old, count: old.count + 1 } : row))
+  return [...rows.filter(row => row !== old), { ...load, count: 1, beforeCompaction: false }]
+}
+
+export const markCompacted = (rows: readonly SkillRow[]) => rows.map(row => ({ ...row, beforeCompaction: true }))
+
+/**
+ * Records a load of `name`, its source read from the command list. A typed built-in command loads no skill; a
+ * Skill call always loads one, listed or not.
+ */
+const recordSkill = async ($: any, name: string, isTyped: boolean) => {
+  const command = (await $.command.list()).find((one: CommandInfo) => one.name === name)
+  if (isTyped && (!command || command.source === 'builtin')) return
+  const load = { name, source: command?.plugin ?? command?.source ?? 'skill' }
+  await update($, skills, rows => addSkillLoad(rows, load), { lasts: 'transcript' })
+}
+
 // Only the newest refresh writes: an older one that ends later would put back a stale state.
 let generation = 0
 
@@ -138,6 +168,10 @@ const refresh = async ($: any) => {
   }))
   if (isStale()) return
   await update($, loaded, () => files)
+  const listing = usage.context.breakdown?.skills
+  await update($, catalogue, () =>
+    listing ? { total: listing.totalSkills, included: listing.includedSkills, tokens: listing.tokens } : null,
+  )
   const index = findIndex(files)
   if (!index) return
   const dir = dirname(index.path)
@@ -225,6 +259,32 @@ export const register: Register = on => {
     if (hits.length > 0 && hits.length <= MAX_RECALL_HITS) {
       const sessionId = await $.session.id()
       await update($, recalled, state => addRecalls(state, sessionId, hits))
+    }
+    return result
+  })
+
+  // A plugin above may keep `skill.prompt` from this mod, so a load is read from what asked for it. A subagent's
+  // Skill call (it carries an agentId) loads into the subagent's context, not the main one.
+  on('tool.call', { tool: 'Skill' }, async ($, e, next) => {
+    const result = await next(e)
+    if (e.agentId === undefined && result.deny === undefined && !result.isError) await recordSkill($, e.skill, false)
+    return result
+  })
+
+  // A skill the person types as a slash command. The skill listing leaves out a skill only a person may run, so
+  // any command that puts its answer into the context counts; a display-only answer reaches no context.
+  on('command.run', async ($, e, next) => {
+    const result = await next(e)
+    if (!result.isTextDisplayOnly) await recordSkill($, e.command, true)
+    return result
+  })
+
+  // Greys the skills loaded before a compaction of the main thread. A security plugin above can keep this event
+  // from this mod; then nothing greys.
+  on('session.compact', async ($, e, next) => {
+    const result = await next(e)
+    if (e.agentId === undefined && e.trigger !== 'precompute' && result.skip === undefined) {
+      await update($, skills, markCompacted, { lasts: 'transcript' })
     }
     return result
   })
@@ -356,6 +416,38 @@ export const register: Register = on => {
             </Box>,
           )
         }
+      }
+    }
+
+    const skillList = await read($, skills)
+    const listing = await read($, catalogue)
+    const inContext = skillList.filter(row => !row.beforeCompaction)
+    const compacted = skillList.filter(row => row.beforeCompaction)
+    const skillLine = (row: SkillRow) => cut(`  ${row.name} · ${row.source} · ×${row.count}`, width)
+    const skillsFolded = open.has('fold:__skills')
+    rows.push(
+      fold(
+        'fold:__skills',
+        `Skills (${inContext.length}${compacted.length ? `, ${compacted.length} before compaction` : ''})`,
+        skillsFolded,
+      ),
+    )
+    if (!skillsFolded) {
+      if (skillList.length === 0) rows.push(<Text dimColor>  No skills loaded in this session.</Text>)
+      for (const row of inContext) rows.push(<Text>{skillLine(row)}</Text>)
+      if (compacted.length > 0) {
+        rows.push(<Text dimColor>{cut('  ── before compaction ──', width)}</Text>)
+        for (const row of compacted) rows.push(<Text dimColor>{skillLine(row)}</Text>)
+      }
+      if (listing) {
+        rows.push(
+          <Text dimColor>
+            {cut(
+              `  catalogue: ${listing.total} skills, ${listing.included} in budget, ~${formatTokens(listing.tokens)}`,
+              width,
+            )}
+          </Text>,
+        )
       }
     }
 
