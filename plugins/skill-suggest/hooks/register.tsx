@@ -185,9 +185,15 @@ export const register: Register = (on, options) => {
     if (!isCandidate || (await $.store.get('paused')) === true) return next(e)
 
     $.ui.status('skill-suggest: checking…')
-    const cands = await check($, text).catch(() => [])
+    const cands = logic.withoutWebReaders(await check($, text).catch(() => []), text)
     $.ui.status(undefined)
-    if (cands.length === 0) return next(e)
+    const hint = logic.hasArtifactLink(text) ? logic.ARTIFACT_HINT : undefined
+    if (cands.length === 0) {
+      if (hint !== undefined) {
+        await update($, suggestion, () => ({ id: '', mode: 'after', original: text, reason: '', options: [], pWithout: 1, hint }))
+      }
+      return next(e)
+    }
 
     const shown = cands.map(c => ({ skill: c.skill, c: c.confidence }))
     const probs = calibrate.probabilities(shown, await records($))
@@ -205,6 +211,7 @@ export const register: Register = (on, options) => {
       reason: cands[0]?.reason ?? '',
       options: cands.map((c, i) => ({ skill: c.skill, p: probs[i] ?? 0 })),
       pWithout,
+      hint,
     }
     await update($, suggestion, () => s)
     if (mode === 'after') return next(e)
@@ -273,8 +280,20 @@ export const register: Register = (on, options) => {
       if (!list.includes(top)) await $.store.set('never', [...list, top])
       await without()
     }
+    if (s.options.length === 0) {
+      return (
+        <Box flexDirection="column">
+          <Box flexDirection="row" gap={1} flexWrap="wrap">
+            <Text color="cyan" wrap="wrap">{`skill-suggest · ${s.hint ?? ''}`}</Text>
+            <Button key="dismiss" label="Dismiss" onPress={close} />
+          </Box>
+          {below}
+        </Box>
+      )
+    }
     return (
       <Box flexDirection="column">
+        {s.hint !== undefined && <Text color="cyan" wrap="wrap">{`skill-suggest · ${s.hint}`}</Text>}
         <Text color="cyan" wrap="wrap">
           {`skill-suggest${s.mode === 'after' ? ' (sent)' : ''} · ${s.reason}`}
         </Text>

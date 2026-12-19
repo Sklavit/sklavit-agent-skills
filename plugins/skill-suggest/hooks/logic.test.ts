@@ -99,3 +99,19 @@ test('the newest version folder wins by number, not by text', () => {
 test('frontmatter is cut from a skill file', () => {
   expect(logic.withoutFrontmatter('---\nname: x\n---\n# Body')).toBe('# Body')
 })
+
+test('a claude.ai artifact link is told from other links', () => {
+  expect(logic.hasArtifactLink('read https://claude.ai/artifact/0b1c-22')).toBe(true)
+  expect(logic.hasArtifactLink('see claude.ai/public/artifacts/abc')).toBe(true)
+  expect(logic.hasArtifactLink('read https://example.com/artifact/1')).toBe(false)
+  expect(logic.hasArtifactLink('summarise https://claude.ai/new')).toBe(false)
+})
+
+test('defuddle is dropped for a prompt with a claude.ai artifact link, kept otherwise', () => {
+  const cands: logic.Candidate[] = [
+    { skill: 'defuddle', reason: 'read a URL', confidence: 0.9 },
+    { skill: 'my-tdd', reason: 'x', confidence: 0.4 },
+  ]
+  expect(logic.withoutWebReaders(cands, 'read https://claude.ai/artifact/abc').map(c => c.skill)).toEqual(['my-tdd'])
+  expect(logic.withoutWebReaders(cands, 'read https://example.com/post').map(c => c.skill)).toEqual(['defuddle', 'my-tdd'])
+})

@@ -28,6 +28,10 @@ Pick by what the message ASKS FOR, not by the topic it mentions.
 
 ## Standalone
 
+- A claude.ai artifact link (claude.ai/artifact/..., claude.ai/public/artifacts/...) -> no skill. Never /defuddle:
+  the page is private and behind sign-in. The assistant reads it with its artifact tools (read_artifact); when that
+  fails, it exports it as Markdown (Claude Docs export).
+
 - Office files: Word -> /anthropic-skills:docx, Excel -> /anthropic-skills:xlsx, PowerPoint -> /anthropic-skills:pptx,
   PDF -> /anthropic-skills:pdf.
 - A Claude Code mod, theme, pane, band or hook -> /plugin-authoring. settings.json, permissions, "whenever X do Y" ->

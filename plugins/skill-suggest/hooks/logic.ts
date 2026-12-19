@@ -89,6 +89,20 @@ export function parseCandidates(
   return out
 }
 
+/** A claude.ai artifact link: private, behind sign-in, so web readers cannot fetch it; the artifact tools can. */
+const ARTIFACT_LINK = /\bclaude\.ai\/(?:public\/)?artifacts?\//i
+/** Skills that fetch a public web page. */
+const WEB_READERS = new Set(['defuddle'])
+
+export const hasArtifactLink = (text: string) => ARTIFACT_LINK.test(text)
+
+export const ARTIFACT_HINT =
+  'claude.ai artifact link, not /defuddle: 1) read it with the artifact tools (read_artifact); 2) if that fails, export it as Markdown (Claude Docs export)'
+
+/** The candidates without web readers when the prompt holds a claude.ai artifact link. */
+export const withoutWebReaders = (cands: readonly Candidate[], text: string) =>
+  hasArtifactLink(text) ? cands.filter(c => !WEB_READERS.has(shortName(c.skill))) : [...cands]
+
 /** The name a button shows: the part after the plugin prefix. */
 export const shortName = (name: string) => name.slice(name.lastIndexOf(':') + 1)
 

@@ -10,6 +10,8 @@ export type Suggestion = {
   reason: string
   options: { skill: string; p: number }[]
   pWithout: number
+  /** A tip shown above the options, such as reading a claude.ai artifact link with the artifact tools. */
+  hint?: string
 }
 
 declare module 'claude-code' {
